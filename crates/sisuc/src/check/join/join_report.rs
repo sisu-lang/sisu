@@ -652,13 +652,14 @@ impl Checker<'_> {
         };
         let got_text = self.open_name(got);
         let same_iterator_name = self.same_iterator_name(want, got, &want_text, &got_text);
+        let optional_unwrap = super::super::optional_unwrap(want, got, conversion);
         DiagnosticKind::Mismatch {
             want: Expected::Types(vec![want_text]),
             got: got_text,
             at,
             origin: self.origin_fact(origin),
             fix: fix.map(MismatchFix::Convert),
-            conversion,
+            optional_unwrap,
             layers: beyond_one_layer(want, got),
             same_iterator_name,
         }

@@ -1,26 +1,34 @@
-error[E0132]: write `f(1)..=5` to include `5`, or `f(1)..5` to leave it out
+error[E0132]: Sisu has no `...` range operator
  --> E0132-ellipsis-multiline.sisu:7:11
   |
 7 |         1)...5 {
   |           ^^^
+  |
+  = help: write `f(1)..=5` to include `5`, or `f(1)..5` to leave it out
 
-error[E0132]: write `0..=f(5)` to include `f(5)`, or `0..f(5)` to leave it out
+error[E0132]: Sisu has no `...` range operator
   --> E0132-ellipsis-multiline.sisu:13:15
    |
 13 |     for i in 0...f(
    |               ^^^
+   |
+   = help: write `0..=f(5)` to include `f(5)`, or `0..f(5)` to leave it out
 
-error[E0132]: write `f(0)..2`
+error[E0132]: Sisu uses `..` for exclusive ranges, not `..<`
   --> E0132-ellipsis-multiline.sisu:24:11
    |
 24 |         0)..<2])
    |           ^^^
+   |
+   = help: write `f(0)..2`
 
-error[E0132]: write `f(1)..3`
+error[E0132]: Sisu uses `..` for exclusive ranges, not `..<`
   --> E0132-ellipsis-multiline.sisu:29:11
    |
 29 |         1)..<3
    |           ^^^
+   |
+   = help: write `f(1)..3`
 
 sisu: 4 errors
 sisu: for more on a code, run `sisu explain <code>`: E0132

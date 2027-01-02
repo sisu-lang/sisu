@@ -1,0 +1,57 @@
+error[E0053]: `greet` takes 2 arguments, found 1
+  --> E0053-missing-param.sisu:17:11
+   |
+17 |     print(greet("Ada"))
+   |           ^^^^^^^^^^^^
+   |
+  ::: E0053-missing-param.sisu:7:4
+   |
+ 7 | fn greet(name: string, times: i64) -> string {
+   |    ----- defined here; missing `times: i64`
+
+error[E0053]: `greet` takes 2 arguments, found 3
+  --> E0053-missing-param.sisu:18:11
+   |
+18 |     print(greet("Ada", 2, 3))
+   |           ^^^^^^^^^^^^^^^^^^
+   |
+  ::: E0053-missing-param.sisu:7:4
+   |
+ 7 | fn greet(name: string, times: i64) -> string {
+   |    ----- defined here
+
+error[E0053]: `bump` takes 3 arguments, found 1
+  --> E0053-missing-param.sisu:19:5
+   |
+19 |     bump(1)
+   |     ^^^^^^^
+   |
+  ::: E0053-missing-param.sisu:10:4
+   |
+10 | fn bump(a: i64, mut n: i64, move b: Box) {
+   |    ---- defined here; missing `mut n: i64` and `move b: Box`
+
+error[E0053]: `six` takes 6 arguments, found 0
+  --> E0053-missing-param.sisu:20:5
+   |
+20 |     six()
+   |     ^^^^^
+   |
+  ::: E0053-missing-param.sisu:14:4
+   |
+14 | fn six(a: i64, b: i64, c: i64, d: i64, e: i64, f: i64) {}
+   |    --- defined here; missing `a: i64`, `b: i64`, `c: i64`, `d: i64`, `e: i64` and `f: i64`
+
+error[E0053]: `seven` takes 7 arguments, found 0
+  --> E0053-missing-param.sisu:21:5
+   |
+21 |     seven()
+   |     ^^^^^^^
+   |
+  ::: E0053-missing-param.sisu:15:4
+   |
+15 | fn seven(a: i64, b: i64, c: i64, d: i64, e: i64, f: i64, g: i64) {}
+   |    ----- defined here; missing `a: i64`, `b: i64`, `c: i64`, `d: i64`, `e: i64` and 2 more
+
+sisu: 5 errors
+sisu: for more on a code, run `sisu explain <code>`: E0053

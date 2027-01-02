@@ -2,7 +2,7 @@ error[E0032]: expected `string`, found `P<P<P<P<P<P<P<P<P<P<P<P<P<P<P<P<P<P<P<P<
   --> E0032-long-type.sisu:27:21
    |
 27 |     let s: string = y20
-   |            ------   ^^^
+   |            ------   ^^^ found `P<P<P<P<P<P<P<P<P<P<P<P<P<P<P<P<P<P<P<P<i64, i64>, P<i64, i64>>, P<P<i64, i64>, P<i64, i64>>>, P<P<P<i64, i64>, P<i64, i64>>, P<P<i64, i64>, P<i64, i64>>>>, P<P<P<P<i64, i64>, P<i64, i64>>, P<P<i64, i64>, P<i64, i64>>>, P<P<P<i64, i64>, ...>>>>>>>>>>>>>>>>>>>`
    |            |
    |            declared as `string` here
 

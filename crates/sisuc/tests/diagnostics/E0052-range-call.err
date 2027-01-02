@@ -3,6 +3,8 @@ error[E0052]: cannot find function `range`
   |
 5 |     for i in range(3) {
   |              ^^^^^
+  |
+  = help: Sisu writes ranges with `..` or `..=`, such as `0..n` or `a..=b`
 
 sisu: 1 error
 sisu: for more on a code, run `sisu explain <code>`: E0052

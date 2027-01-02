@@ -22,7 +22,7 @@ help: remove the labels
 23 +           .P(a, b) => print(a)
    |
 
-error[E0123]: write `E.P(x, y)`
+error[E0123]: patterns use `(` and `)`, not `{` and `}`
   --> E0123-multiline.sisu:31:14
    |
 31 |           .P { x, y } => print(x)
@@ -34,7 +34,7 @@ help: write `E.P(x, y)`
 31 +           .P(x, y) => print(x)
    |
 
-error[E0123]: write `R(w, h)`
+error[E0123]: patterns use `(` and `)`, not `{` and `}`
   --> E0123-multiline.sisu:38:11
    |
 38 |           R { w,
@@ -49,7 +49,7 @@ help: write `R(w, h)`
 38 +         R(w, h) => print(w)
    |
 
-error[E0123]: write `R(Some(a), h)`
+error[E0123]: patterns use `(` and `)`, not `{` and `}`
   --> E0123-multiline.sisu:46:11
    |
 46 |           R { w: Some(
@@ -63,7 +63,7 @@ help: write `R(Some(a), h)`
 47 ~             a), h) => print(h)
    |
 
-error[E0123]: write `R(Some(a), h)`
+error[E0123]: patterns use `(` and `)`, not `{` and `}`
   --> E0123-multiline.sisu:55:11
    |
 55 |           R { w: Some( // keep me

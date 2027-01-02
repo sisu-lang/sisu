@@ -102,7 +102,7 @@ error[E0032]: expected `string`, found `[i64]`
   --> unknown-type-in-generic-signature.sisu:61:21
    |
 61 |     let s: string = keep(mut ys)
-   |            ------   ^^^^^^^^^^^^
+   |            ------   ^^^^^^^^^^^^ found `[i64]`
    |            |
    |            declared as `string` here
 

@@ -3,24 +3,32 @@ error[E0032]: expected `string`, found `string?`
   |
 4 |     let a = 1 + if c { None } else { "a" }
   |                 ^^^^^^^^^^^^^^^^^^^^^^^^^^
+  |
+  = help: unwrap the optional with `??`, `if let`, or `let ... else`
 
 error[E0032]: expected `string`, found `string?`
  --> E0032-operator-join-optional.sisu:5:13
   |
 5 |     let b = if c { None } else { "a" } + 1
   |             ^^^^^^^^^^^^^^^^^^^^^^^^^^
+  |
+  = help: unwrap the optional with `??`, `if let`, or `let ... else`
 
 error[E0032]: expected `string`, found `string?`
  --> E0032-operator-join-optional.sisu:6:17
   |
 6 |     let d = 1 + match c { true => None; false => s }
   |                 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  |
+  = help: unwrap the optional with `??`, `if let`, or `let ... else`
 
 error[E0032]: expected `string`, found `string?`
  --> E0032-operator-join-optional.sisu:7:17
   |
 7 |     let e = 1 < if c { None } else { "a" }
   |                 ^^^^^^^^^^^^^^^^^^^^^^^^^^
+  |
+  = help: unwrap the optional with `??`, `if let`, or `let ... else`
 
 sisu: 4 errors
 sisu: for more on a code, run `sisu explain <code>`: E0032

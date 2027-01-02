@@ -1195,12 +1195,14 @@ fn f(a: i64) {}
 fn main() { f() }
 === expect diagnostic ===
 E0053 2:13 "f()"
+secondary: 1:4
 === case arity [1] ===
 === source ===
 fn f(a: i64, b: i64) {}
 fn main() { f(1) }
 === expect diagnostic ===
 E0053 2:13 "f(1)"
+secondary: 1:4
 === case print_should_take_exactly_one_value [0: no argument] ===
 === source ===
 fn main() { print() }

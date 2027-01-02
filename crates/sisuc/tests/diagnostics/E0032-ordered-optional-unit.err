@@ -3,6 +3,8 @@ error[E0032]: expected `unit`, found `unit?`
   |
 8 |     let a = x < g()
   |             ^
+  |
+  = help: unwrap the optional with `??`, `if let`, or `let ... else`
 
 sisu: 1 error
 sisu: for more on a code, run `sisu explain <code>`: E0032

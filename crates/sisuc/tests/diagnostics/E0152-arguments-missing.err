@@ -4,7 +4,8 @@ error[E0152]: `Meter` does not meet `Into`
 10 | extend Meter: Into<i64> {}
    |               ^^^^^^^^^
    |
-   = help: fn convert(self) -> i64
+   = help: add:
+           fn convert(self) -> i64
            fn scale(self, by: i64) -> Self
 
 sisu: 1 error

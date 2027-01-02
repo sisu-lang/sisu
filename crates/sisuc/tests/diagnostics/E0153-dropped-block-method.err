@@ -28,7 +28,7 @@ error[E0152]: `Box<T>` does not meet `Shape`
 13 | struct Box<T>: Shape { value: T }
    |                ^^^^^
    |
-   = help: fn area(self) -> f64
+   = help: add `fn area(self) -> f64`
 
 error[E0153]: `Box<i64>` conforms to `Shape` twice
   --> E0153-dropped-block-method.sisu:14:18

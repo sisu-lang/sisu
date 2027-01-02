@@ -1,4 +1,4 @@
-error[E0123]: write `E.P(x | y)`
+error[E0123]: patterns use `(` and `)`, not `{` and `}`
   --> E0123-braces-pipe-line.sisu:12:13
    |
 12 |           E.P {

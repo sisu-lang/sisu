@@ -3,20 +3,28 @@ error[E0032]: expected `string`, found `string?`
   |
 3 |     zs[0] += "x"
   |     ^^^^^    --- `+` joins this `string`
+  |     |
+  |     found `string?`
+  |
+  = help: unwrap the optional with `??`, `if let`, or `let ... else`
 
 error[E0032]: expected `string`, found `string?`
  --> E0032-compound-element.sisu:5:5
   |
 5 |     o += "x"
   |     ^    --- `+` joins this `string`
+  |     |
+  |     found `string?`
+  |
+  = help: unwrap the optional with `??`, `if let`, or `let ... else`
 
-error[E0032]: expected `i8`, `i16`, `i32`, `i64`, `u8`, `u16`, `u32`, `u64`, `f32` or `f64`, found `string?`
+error[E0032]: expected a number, found `string?`
  --> E0032-compound-element.sisu:6:5
   |
 6 |     zs[0] -= "x"
   |     ^^^^^
 
-error[E0032]: expected `i8`, `i16`, `i32`, `i64`, `u8`, `u16`, `u32`, `u64`, `f32`, `f64` or `string`, found `bool`
+error[E0032]: expected a number or `string`, found `bool`
  --> E0032-compound-element.sisu:8:5
   |
 8 |     bs[0] += true

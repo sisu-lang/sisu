@@ -1,0 +1,9 @@
+// GIVEN a function `foo` whose `{` at 4:10 is never closed before `fn main()` at 7:1
+// WHEN `sisu check` runs on it
+// THEN it reports E0003 at 4:10 with a secondary label on `fn` at 7:1
+fn foo() {
+    let x = 1
+
+fn main() {
+    print(2)
+}

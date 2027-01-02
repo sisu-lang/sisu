@@ -1,0 +1,11 @@
+error[E0003]: unclosed `{`
+ --> E0003-next-item.sisu:4:10
+  |
+4 | fn foo() {
+  |          ^
+...
+7 | fn main() {
+  | -- next item starts here before `}`
+
+sisu: 1 error
+sisu: for more on a code, run `sisu explain <code>`: E0003

@@ -2,7 +2,7 @@ error[E0032]: expected `Pairs<i64>`, found `string`
  --> E0032-alias-spaced.sisu:4:28
   |
 4 |     let x: Pairs<  i64 > = "s"
-  |            -------------   ^^^
+  |            -------------   ^^^ found `string`
   |            |
   |            declared as `Pairs<i64>` here
 

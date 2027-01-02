@@ -3,12 +3,14 @@ error[E0032]: expected `string`, found `[]`
   |
 2 |     print([] + s)
   |           ^^   - `+` joins this `string`
+  |           |
+  |           found `[]`
 
 error[E0032]: expected `string`, found `None`
  --> E0032-join-literal.sisu:3:15
   |
 3 |     print(s + None)
-  |           -   ^^^^
+  |           -   ^^^^ found `None`
   |           |
   |           `+` joins this `string`
 
@@ -17,6 +19,8 @@ error[E0032]: expected `string`, found `[i64]`
   |
 4 |     print([1] + s)
   |           ^^^   - `+` joins this `string`
+  |           |
+  |           found `[i64]`
 
 sisu: 3 errors
 sisu: for more on a code, run `sisu explain <code>`: E0032

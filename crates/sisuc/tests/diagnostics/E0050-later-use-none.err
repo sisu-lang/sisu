@@ -78,7 +78,7 @@ error[E0032]: expected `i64?`, found `[_]`
   --> E0050-later-use-none.sisu:87:26
    |
 87 |     print(wants_optional(wrong))
-   |                          ^^^^^
+   |                          ^^^^^ found `[_]`
    |
   ::: E0050-later-use-none.sisu:5:22
    |
@@ -113,7 +113,7 @@ error[E0032]: expected `[_]`, found `char`
 103 |     let mut hold = []
     |             ---- `hold` has the type `[_]`
 104 |     hold = 'x'
-    |            ^^^
+    |            ^^^ found `char`
 
 error[E0062]: `nothing` may be `None`
    --> E0050-later-use-none.sisu:109:5
@@ -143,7 +143,7 @@ error[E0032]: expected `u8`, found `string`
 117 | |     } else {
 118 | |         "c"
 119 | |     }
-    | |_____^
+    | |_____^ found `string`
 
 error[E0050]: cannot infer the type of `[]`
    --> E0050-later-use-none.sisu:115:21

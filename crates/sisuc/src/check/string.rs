@@ -393,7 +393,7 @@ impl Checker<'_> {
                 lhs: operand(lhs),
                 rhs: operand(rhs),
             }),
-            conversion: false,
+            optional_unwrap: super::optional_unwrap(Type::STRING, got, false),
             layers: false,
             same_iterator_name: false,
         }
@@ -421,7 +421,7 @@ impl Checker<'_> {
                     at: e.span,
                     origin: Some(MismatchOrigin::Concat(other.span)),
                     fix: None,
-                    conversion: false,
+                    optional_unwrap: crate::diagnostic::OptionalUnwrap::None,
                     layers: false,
                     same_iterator_name: false,
                 };
@@ -528,6 +528,7 @@ impl Checker<'_> {
                 want_max: None,
                 found: args.len(),
                 at: span,
+                callee: None,
             };
             return self.rejected(d.into(), args, Some(ty));
         }
@@ -596,6 +597,7 @@ impl Checker<'_> {
                 want_max: None,
                 found: args.len(),
                 at: span,
+                callee: None,
             });
             self.stray(args);
             return Err(Poisoned::untyped(reported));
@@ -713,7 +715,7 @@ impl Checker<'_> {
                     at: arg.value.span,
                     origin: None,
                     fix: None,
-                    conversion: false,
+                    optional_unwrap: crate::diagnostic::OptionalUnwrap::None,
                     layers: false,
                     same_iterator_name: false,
                 }
@@ -822,7 +824,7 @@ impl Checker<'_> {
                 call,
                 arg: arg.span,
             }),
-            conversion: false,
+            optional_unwrap: crate::diagnostic::OptionalUnwrap::None,
             layers: false,
             same_iterator_name: false,
         }

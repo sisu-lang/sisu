@@ -97,6 +97,9 @@ error[E0155]: `extend` takes a struct or enum, and `T` is a type parameter
 error[E0053]: `Show.show` takes 0 arguments, found 1
   --> E0155-rejected-method-call.sisu:92:33
    |
+90 | interface Show { fn show(self) -> string }
+   |                     ---- defined here
+91 | extend<T> T { fn show(self, n: i64) -> bool { true } }
 92 | fn bound<U: Show>(x: U) { print(x.show(1)) }
    |                                 ^^^^^^^^^
 

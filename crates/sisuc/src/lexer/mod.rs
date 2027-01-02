@@ -668,7 +668,14 @@ fn lex_inner(source: &str, allow_hidden: bool) -> Result<Lexed<'_>, Diagnostic> 
         &mut diagnostics,
     );
     if let Some((bracket, at)) = unclosed_at_end(&brackets.open, &diagnostics) {
-        let unclosed = DiagnosticKind::UnclosedBracket { bracket, at };
+        let next_item = (bracket == '{')
+            .then(|| next_item_before_close(source, &tokens, at))
+            .flatten();
+        let unclosed = DiagnosticKind::UnclosedBracket {
+            bracket,
+            at,
+            next_item,
+        };
         return Err(first_or(diagnostics, unclosed.into()));
     }
     if ends_statement(source, &tokens, &mut brackets) {
@@ -2054,6 +2061,58 @@ fn unclosed_at_end(open: &[Open], diagnostics: &[Diagnostic]) -> Option<Open> {
     open.last()
         .copied()
         .filter(|_| !after_unclosed_literal(diagnostics))
+}
+
+/// The first top-level item keyword after an unclosed `{` at `at` that starts its own line at or
+/// outside the opener's indentation. Indented methods inside a struct/enum/interface/extend body
+/// are deeper than the opener and skipped. Scans only each inter-token gap so the walk stays
+/// linear in `source.len()`.
+fn next_item_before_close(source: &str, tokens: &[Token], at: Span) -> Option<Span> {
+    let bytes = source.as_bytes();
+    let open_line_start = bytes[..at.start()]
+        .iter()
+        .rposition(|&b| {
+            #[cfg(test)]
+            BACK_SCANNED.set(BACK_SCANNED.get() + 1);
+            b == b'\n'
+        })
+        .map_or(0, |nl| nl + 1);
+    let open_indent = bytes[open_line_start..at.start()]
+        .iter()
+        .take_while(|&&b| b == b' ' || b == b'\t')
+        .count();
+    let mut prev_end = at.end();
+    for token in tokens {
+        if token.span.start() <= at.end() || token.kind == TokenKind::Newline {
+            continue;
+        }
+        let gap_start = prev_end.min(token.span.start());
+        let gap = &bytes[gap_start..token.span.start()];
+        prev_end = prev_end.max(token.span.end());
+        if !matches!(
+            token.kind,
+            TokenKind::Fn
+                | TokenKind::Struct
+                | TokenKind::Enum
+                | TokenKind::Interface
+                | TokenKind::Extend
+                | TokenKind::Const
+                | TokenKind::Type
+        ) {
+            continue;
+        }
+        if let Some(nl) = gap.iter().rposition(|&b| {
+            #[cfg(test)]
+            BACK_SCANNED.set(BACK_SCANNED.get() + 1);
+            b == b'\n'
+        }) {
+            let prefix = &gap[nl + 1..];
+            if prefix.iter().all(|&b| b == b' ' || b == b'\t') && prefix.len() <= open_indent {
+                return Some(token.span);
+            }
+        }
+    }
+    None
 }
 
 /// Whether a literal was not closed, as `diagnostics` say.
@@ -6508,5 +6567,74 @@ mod tests {
                 drop(d.render("test.sisu", src, &lines, false));
             }
         }
+    }
+
+    #[test]
+    fn unclosed_brace_should_point_at_next_item_and_skip_indented_methods() {
+        let missing_fn_close = "fn foo() {\n    let x = 1\n\nfn main() {\n    print(2)\n}\n";
+        let err = lex(missing_fn_close).expect_err("unclosed brace should fail");
+        assert_eq!(err.code(), Code::UnclosedBracket);
+        assert_eq!(line_col(missing_fn_close, err.span().start()), (1, 10));
+        let secondary: Vec<_> = err
+            .secondary()
+            .iter()
+            .map(|(s, _)| line_col(missing_fn_close, s.start()))
+            .collect();
+        assert_eq!(secondary, [(4, 1)]);
+
+        let struct_with_method =
+            "struct S {\n    fn m(self) -> i64 { 1 }\n\nfn main() {\n    print(1)\n}\n";
+        let err = lex(struct_with_method).expect_err("unclosed struct brace should fail");
+        assert_eq!(err.code(), Code::UnclosedBracket);
+        let secondary: Vec<_> = err
+            .secondary()
+            .iter()
+            .map(|(s, _)| line_col(struct_with_method, s.start()))
+            .collect();
+        assert_eq!(secondary, [(4, 1)]);
+
+        let alone = "fn main() {\n    print(1)\n";
+        let err = lex(alone).expect_err("unclosed brace at EOF should fail");
+        assert_eq!(err.code(), Code::UnclosedBracket);
+        assert_eq!(err.secondary(), []);
+
+        // Space-indented opener, tab-indented opener, and inline `fn` after `;`.
+        let space_indented = "    fn foo() {\n        let x = 1\n    fn bar() {}\n";
+        let err = lex(space_indented).expect_err("unclosed space-indented brace should fail");
+        assert_eq!(err.code(), Code::UnclosedBracket);
+        let secondary: Vec<_> = err
+            .secondary()
+            .iter()
+            .map(|(s, _)| line_col(space_indented, s.start()))
+            .collect();
+        assert_eq!(secondary, [(3, 5)]);
+
+        let tab_and_inline = "\tfn foo() {\n\t\tlet x = 1; fn inline_fn() {}\n\tfn bar() {}\n";
+        let err = lex(tab_and_inline).expect_err("unclosed tabbed brace should fail");
+        assert_eq!(err.code(), Code::UnclosedBracket);
+        let secondary: Vec<_> = err
+            .secondary()
+            .iter()
+            .map(|(s, _)| line_col(tab_and_inline, s.start()))
+            .collect();
+        assert_eq!(secondary, [(3, 2)]);
+
+        // Unclosed `(` must not attach the next-item label intended for `{`.
+        let unclosed_paren = "fn a() {\n    print(1\n\nfn main() {}\n";
+        let err = lex(unclosed_paren).expect_err("unclosed paren should fail");
+        assert_eq!(err.code(), Code::UnclosedBracket);
+        assert_eq!(err.secondary(), []);
+    }
+
+    #[test]
+    fn next_item_before_close_should_scan_linearly_on_one_line() {
+        crate::mir::tests::assert_near_linear_at(64, |n| {
+            let src = format!("fn f() {{ {}", "fn ".repeat(n));
+            BACK_SCANNED.set(0);
+            let err = lex(&src).expect_err("unclosed brace should fail");
+            assert_eq!(err.code(), Code::UnclosedBracket);
+            assert_eq!(err.secondary(), []);
+            BACK_SCANNED.get()
+        });
     }
 }

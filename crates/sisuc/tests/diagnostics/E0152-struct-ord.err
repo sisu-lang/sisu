@@ -4,7 +4,7 @@ error[E0152]: `N` does not meet `Ord`
 4 | struct N: Ord { n: i64 }
   |           ^^^ `N` gets no generated `Ord`
   |
-  = help: fn less(self, other: Self) -> bool
+  = help: add `fn less(self, other: Self) -> bool`
 
 sisu: 1 error
 sisu: for more on a code, run `sisu explain <code>`: E0152

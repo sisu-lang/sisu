@@ -1,6 +1,6 @@
 // GIVEN a Python-style `range(3)` call in a `for` loop at 5:14
 // WHEN `sisu check` runs on it
-// THEN it reports E0052 at 5:14 without suggesting struct `Range`
+// THEN it reports E0052 at 5:14 with `..` range help and without suggesting struct `Range`
 fn main() {
     for i in range(3) {
         print(i)

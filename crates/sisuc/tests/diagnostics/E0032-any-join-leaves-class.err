@@ -2,7 +2,7 @@ error[E0032]: expected `Circle?`, found `any Shape`
   --> E0032-any-join-leaves-class.sisu:12:29
    |
 12 |     let r: Circle? = if c { s } else { o }
-   |            -------          ^
+   |            -------          ^ found `any Shape`
    |            |
    |            declared as `Circle?` here
 

@@ -19,7 +19,7 @@ use super::{Checked, CheckedBlock, Checker, Declared, Expectation, Origin, Poiso
 use crate::ast;
 use crate::diagnostic::{
     BadRange, Definition, DiagnosticKind, Expected, GuardHelp, LowerName, MismatchOrigin,
-    NegatedHelp, Plain, Unwrap, suggestion,
+    NegatedHelp, OptionalUnwrap, Plain, Unwrap, suggestion,
 };
 use crate::lexer::{self, TokenKind};
 use crate::source::{Span, removal_end};
@@ -568,6 +568,10 @@ impl Checker<'_> {
 
     /// Reports what `report` found on the `arms` of the `match` whose keyword is at `keyword`
     /// and `}` at `close`, and clears `reachable` for each arm that no value reaches.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "reports unreachable arms and non-exhaustive missing variants for one match"
+    )]
     fn report_coverage(
         &mut self,
         keyword: Span,
@@ -684,7 +688,8 @@ impl Checker<'_> {
             body.ends_with("..") || body.ends_with("..=")
         });
         self.error(DiagnosticKind::NonExhaustive {
-            missing: missing.pattern,
+            missing: missing.patterns,
+            more: missing.more,
             partly: missing.partly,
             guarded: missing.guarded,
             gap: missing.gap,
@@ -1073,7 +1078,7 @@ impl Checker<'_> {
                             close: Span::new(pattern.span.end(), pattern.span.end()),
                         }),
                         fix: None,
-                        conversion: false,
+                        optional_unwrap: OptionalUnwrap::None,
                         layers: false,
                         same_iterator_name: false,
                     });
@@ -2467,7 +2472,7 @@ impl Checker<'_> {
                             at: earlier,
                         }),
                         fix: None,
-                        conversion: false,
+                        optional_unwrap: OptionalUnwrap::None,
                         layers: false,
                         same_iterator_name,
                     }));

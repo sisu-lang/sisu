@@ -61,7 +61,7 @@ use crate::ast;
 use crate::conformance::{self, StuckChoices};
 use crate::diagnostic::{
     BuiltIn, Code, Definition, Diagnostic, DiagnosticKind, Earlier, Expected, MainForm,
-    MismatchFix, Severity, TestForm, UnknownForm, suggestion,
+    MismatchFix, OptionalUnwrap, Severity, TestForm, UnknownForm, suggestion,
 };
 use crate::front_end::PreludeProgram;
 use crate::payload_limit;
@@ -4403,8 +4403,7 @@ impl Checker<'_> {
     ) -> Diagnostic {
         let want = self.table.default_open(want);
         let got = self.table.default_open(got);
-        let conversion = matches!(got.kind(), TypeKind::Optional(p) if p == want)
-            && source.is_some_and(|e| self.can_fail(e));
+        let optional_unwrap = optional_unwrap(want, got, source.is_some_and(|e| self.can_fail(e)));
         let want_name = self.want_name(span, want);
         let got_name = self.type_name(got);
         let same_iterator_name = self.same_iterator_name(want, got, &want_name, &got_name);
@@ -4454,11 +4453,24 @@ impl Checker<'_> {
                 .or(wrap)
                 .or_else(|| self.wrap_in_closure_help(source, want, got))
                 .or(pass_up),
-            conversion,
+            optional_unwrap,
             layers: beyond_one_layer(want, got),
             same_iterator_name,
         }
         .into()
+    }
+}
+
+/// Unwrap help when `got` is `want?` and `want` is expected.
+pub(super) fn optional_unwrap(want: Type, got: Type, conversion: bool) -> OptionalUnwrap {
+    if matches!(got.kind(), TypeKind::Optional(p) if p == want) {
+        if conversion {
+            OptionalUnwrap::Conversion
+        } else {
+            OptionalUnwrap::Plain
+        }
+    } else {
+        OptionalUnwrap::None
     }
 }
 

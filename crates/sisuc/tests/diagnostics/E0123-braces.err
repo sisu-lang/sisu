@@ -1,4 +1,4 @@
-error[E0123]: write `Rect(w, h)`
+error[E0123]: patterns use `(` and `)`, not `{` and `}`
  --> E0123-braces.sisu:7:14
   |
 7 |         Rect { w, h } => w * h

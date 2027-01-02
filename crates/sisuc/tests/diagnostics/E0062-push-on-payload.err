@@ -99,7 +99,7 @@ error[E0032]: expected `i64`, found `string`
   --> E0062-push-on-payload.sisu:61:12
    |
 61 |     s.push("a")
-   |            ^^^
+   |            ^^^ found `string`
    |
   ::: E0062-push-on-payload.sisu:19:22
    |
@@ -122,7 +122,7 @@ error[E0032]: expected `i64`, found `string`
   --> E0062-push-on-payload.sisu:65:15
    |
 65 |     b?.s.push("a")
-   |               ^^^
+   |               ^^^ found `string`
    |
   ::: E0062-push-on-payload.sisu:19:22
    |

@@ -3,6 +3,11 @@ error[E0053]: `g` takes 1 argument, found 2
    |
 21 |     g(1, x).push("a")
    |     ^^^^^^^
+   |
+  ::: E0021-push-failed-call.sisu:15:4
+   |
+15 | fn g(n: i64) -> [string] { [] }
+   |    - defined here
 
 error[E0021]: cannot push to a temporary value
   --> E0021-push-failed-call.sisu:21:5
@@ -17,6 +22,11 @@ error[E0053]: `Node.ys` takes 1 argument, found 2
    |
 24 |     c.ys(1, 2).push("a")
    |     ^^^^^^^^^^
+   |
+  ::: E0021-push-failed-call.sisu:10:8
+   |
+10 |     fn ys(self, n: i64) -> [string] { [] }
+   |        -- defined here
 
 error[E0021]: cannot push to a temporary value
   --> E0021-push-failed-call.sisu:24:5
@@ -38,7 +48,7 @@ error[E0032]: expected `i64`, found `string`
   --> E0021-push-failed-call.sisu:27:7
    |
 27 |     g("s").push("a")
-   |       ^^^
+   |       ^^^ found `string`
    |
   ::: E0021-push-failed-call.sisu:15:9
    |
@@ -73,7 +83,7 @@ error[E0032]: expected `i64`, found `string`
   --> E0021-push-failed-call.sisu:33:10
    |
 33 |     c.ys("s").push("a")
-   |          ^^^
+   |          ^^^ found `string`
    |
   ::: E0021-push-failed-call.sisu:10:20
    |
@@ -85,6 +95,11 @@ error[E0053]: `h` takes 1 argument, found 2
    |
 36 |     h(1, 2).push("a")
    |     ^^^^^^^
+   |
+  ::: E0021-push-failed-call.sisu:16:4
+   |
+16 | fn h<T>(t: T) -> [string] { [] }
+   |    - defined here
 
 error[E0021]: cannot push to a temporary value
   --> E0021-push-failed-call.sisu:36:5
@@ -99,12 +114,22 @@ error[E0053]: `gen` takes 1 argument, found 2
    |
 39 |     gen(1, 2).push("a")
    |     ^^^^^^^^^
+   |
+  ::: E0021-push-failed-call.sisu:17:4
+   |
+17 | fn gen<T>(t: T) -> [T] { [t] }
+   |    --- defined here
 
 error[E0053]: `gen` takes 1 argument, found 2
   --> E0021-push-failed-call.sisu:42:5
    |
 42 |     gen<i64>(1, 2).push("a")
    |     ^^^^^^^^^^^^^^
+   |
+  ::: E0021-push-failed-call.sisu:17:4
+   |
+17 | fn gen<T>(t: T) -> [T] { [t] }
+   |    --- defined here
 
 error[E0021]: cannot push to a temporary value
   --> E0021-push-failed-call.sisu:42:5
@@ -133,6 +158,11 @@ error[E0053]: `Node.zs` takes 1 argument, found 2
    |
 48 |     c.zs(1, 2).push("a")
    |     ^^^^^^^^^^
+   |
+  ::: E0021-push-failed-call.sisu:13:8
+   |
+13 |     fn zs(self, n: i64) -> [string] { [] }
+   |        -- defined here
 
 error[E0021]: cannot push to a temporary value
   --> E0021-push-failed-call.sisu:48:5
@@ -147,6 +177,11 @@ error[E0053]: `bump` takes 2 arguments, found 3
    |
 52 |     bump(mut v, 1, 2).push("a")
    |     ^^^^^^^^^^^^^^^^^
+   |
+  ::: E0021-push-failed-call.sisu:18:4
+   |
+18 | fn bump(mut v: i64, n: i64) -> [string] { [] }
+   |    ---- defined here
 
 error[E0021]: cannot push to a temporary value
   --> E0021-push-failed-call.sisu:52:5

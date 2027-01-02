@@ -3,6 +3,8 @@ error[E0032]: expected `T`, found `T?`
   |
 2 |     xs.contains(x)
   |                 ^
+  |
+  = help: unwrap the optional with `??`, `if let`, or `let ... else`
 
 sisu: 1 error
 sisu: for more on a code, run `sisu explain <code>`: E0032

@@ -2,7 +2,7 @@ error[E0032]: expected `i64`, found `None`
  --> E0032-none.sisu:2:18
   |
 2 |     let n: i64 = None
-  |            ---   ^^^^
+  |            ---   ^^^^ found `None`
   |            |
   |            declared as `i64` here
 

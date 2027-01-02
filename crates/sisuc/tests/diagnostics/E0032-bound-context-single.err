@@ -2,7 +2,7 @@ error[E0032]: expected `i64`, found `W`
   --> E0032-bound-context-single.sisu:14:19
    |
 14 |     let _x: i64 = g(W())
-   |             ---   ^^^^^^
+   |             ---   ^^^^^^ found `W`
    |             |
    |             declared as `i64` here
 

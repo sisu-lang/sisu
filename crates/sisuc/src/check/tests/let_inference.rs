@@ -107,7 +107,7 @@ fn conversion_should_not_cross_a_let() {
             ty: "[i64?]".to_string(),
         }),
         fix: None,
-        conversion: false,
+        optional_unwrap: OptionalUnwrap::None,
         layers: false,
         same_iterator_name: false,
     }
@@ -181,7 +181,7 @@ fn closed_int_should_stay_rejected() {
             ty: "f64".to_string(),
         }),
         fix: None,
-        conversion: false,
+        optional_unwrap: OptionalUnwrap::None,
         layers: false,
         same_iterator_name: false,
     }
@@ -1288,8 +1288,8 @@ fn use_after_a_conflict_should_report_nothing() {
     let literal_let = "fn main() {\n    let mut a = 1\n    a = \"x\"\n    print(a)\n}\n";
     let d = diagnostic(literal_let, Code::Mismatch, (3, 9, "\"x\""), &[(2, 13)]);
     assert!(
-        d.label().is_none(),
-        "directed mismatch has no primary label"
+        d.label().is_some(),
+        "directed mismatch with a secondary span labels its primary span"
     );
 }
 
@@ -2886,7 +2886,7 @@ fn mismatch_against_open_int_local_should_show_i64_not_underscore() {
                     ),
                 }),
                 fix: None,
-                conversion: false,
+                optional_unwrap: OptionalUnwrap::None,
                 layers: false,
                 same_iterator_name: false,
             },
@@ -2905,7 +2905,7 @@ fn mismatch_against_open_int_local_should_show_i64_not_underscore() {
                 ),
                 origin: None,
                 fix: None,
-                conversion: false,
+                optional_unwrap: OptionalUnwrap::None,
                 layers: false,
                 same_iterator_name: false,
             },
@@ -2933,7 +2933,7 @@ fn mismatch_against_open_int_local_should_show_i64_not_underscore() {
                     ),
                 }),
                 fix: None,
-                conversion: false,
+                optional_unwrap: OptionalUnwrap::None,
                 layers: false,
                 same_iterator_name: false,
             },

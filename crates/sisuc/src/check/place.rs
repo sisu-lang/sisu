@@ -900,6 +900,7 @@ impl Checker<'_> {
                 want_max: None,
                 found: args.len(),
                 at: span,
+                callee: None,
             };
             return Err(self
                 .rejected(d.into(), args, result_ty)
@@ -1841,7 +1842,7 @@ impl Checker<'_> {
                 } else {
                     Origin::None
                 };
-                let (index, mismatched) = match range_write {
+                let (checked_index, mismatched) = match range_write {
                     Some((raw_idx, true)) => (raw_idx, false),
                     Some((raw_idx, false)) => self.with_expr_flags(
                         |f| {
@@ -1863,13 +1864,21 @@ impl Checker<'_> {
                 if let Some(mark) = close_mark {
                     self.table.close_held(mark);
                 }
-                let reported = (inner.reported.or(element_report))
-                    .or_else(|| index.as_ref().err().map(Poisoned::reported));
-                let index = index.ok();
+                let mut reported = (inner.reported.or(element_report))
+                    .or_else(|| checked_index.as_ref().err().map(Poisoned::reported));
+                let mut index_tir = checked_index.ok();
                 let element = element.map(|ty| self.resolved(ty));
+                if element.is_some()
+                    && optional.is_none()
+                    && index_tir.is_some()
+                    && let Some(neg) = self.check_negative_array_index(base, index)
+                {
+                    reported = reported.or(Some(neg));
+                    index_tir = None;
+                }
                 let from_temp = inner.temporary.is_some();
                 // The read of a temporary goes on to the element.
-                let (temporary, path) = match (inner.temporary, inner.path, index) {
+                let (temporary, path) = match (inner.temporary, inner.path, index_tir) {
                     (Some(base), _, Some(index)) if element.is_some() && optional.is_none() => (
                         element
                             .filter(|_| !mismatched)
