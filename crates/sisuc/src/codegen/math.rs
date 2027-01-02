@@ -567,7 +567,7 @@ impl<'ctx> Codegen<'ctx, '_> {
         };
         let ordered = self.maybe_bswap(int_val, resolved, width);
         let len = self.context.i64_type().const_int(width, false);
-        let array = self.alloc_array(Type::U8, len, None);
+        let array = self.alloc_array(Type::U8, len);
         let first = self.array_data(Type::U8, array);
         let store = self.builder.build_store(first, ordered).expect(POSITIONED);
         store

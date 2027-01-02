@@ -1,7 +1,9 @@
 //! Printing an `f32` or `f64`: the shortest text that reads back as the same value, or with a
 //! fixed number of decimals.
 
-use std::io::Write;
+use core::fmt::Write;
+
+use crate::text::BufWriter;
 
 /// The longest text of an `f32`: `-9999999000000000.0`.
 const FLOAT32_BYTES: usize = 19;
@@ -15,9 +17,9 @@ pub(crate) fn shortest_f32(x: f32, buffer: &mut [u8; FLOAT32_BYTES]) -> &[u8] {
     if x.is_nan() {
         return b"nan";
     }
-    let mut rest = &mut buffer[..];
-    write!(rest, "{x:?}").expect("19 bytes should hold every `f32`");
-    let len = FLOAT32_BYTES - rest.len();
+    let mut writer = BufWriter::new(buffer);
+    write!(writer, "{x:?}").expect("19 bytes should hold every `f32`");
+    let len = writer.len();
     &buffer[..len]
 }
 
@@ -43,9 +45,9 @@ pub(crate) fn shortest(x: f64, buffer: &mut [u8; FLOAT_BYTES]) -> &[u8] {
     if x.is_nan() {
         return b"nan";
     }
-    let mut rest = &mut buffer[..];
-    write!(rest, "{x:?}").expect("24 bytes should hold every `f64`");
-    let len = FLOAT_BYTES - rest.len();
+    let mut writer = BufWriter::new(buffer);
+    write!(writer, "{x:?}").expect("24 bytes should hold every `f64`");
+    let len = writer.len();
     &buffer[..len]
 }
 
@@ -90,11 +92,11 @@ pub unsafe extern "C" fn sisu_write_f64_fixed(x: f64, precision: u8, out: *mut u
         return unsafe { crate::text::write(b"nan", out) };
     }
     let mut buffer = [0; FIXED_BYTES];
-    let mut rest = &mut buffer[..];
+    let mut writer = BufWriter::new(&mut buffer);
     let precision = usize::from(precision);
-    write!(rest, "{x:.precision$}")
+    write!(writer, "{x:.precision$}")
         .expect("341 bytes should hold every `f64` at a precision of at most 30");
-    let len = FIXED_BYTES - rest.len();
+    let len = writer.len();
     // SAFETY: the caller promises room for the formatted text of `x`.
     unsafe { crate::text::write(&buffer[..len], out) }
 }

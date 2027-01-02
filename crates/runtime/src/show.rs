@@ -12,10 +12,14 @@
 //! layout (ADR 0014); generated code writes the header of the block in place after
 //! `sisu_show_finish`.
 
-use std::io::Write;
-use std::ptr;
+use alloc::boxed::Box;
+use alloc::string::String;
+use alloc::vec;
+use alloc::vec::Vec;
+use core::fmt::Write;
+use core::ptr;
 
-use crate::text::sisu_pad;
+use crate::text::{BufWriter, sisu_pad};
 use crate::{float, sisu_alloc, sisu_realloc, stdout_panic, text, with_stdout};
 
 /// The size in bytes of a [`Sink`]. Generated code allocates this much for a sink, and
@@ -67,7 +71,7 @@ pub struct Sink {
 fn block_size(header: usize, cap: usize) -> usize {
     header
         .checked_add(cap)
-        .unwrap_or_else(|| std::process::abort())
+        .unwrap_or_else(|| crate::os::abort())
 }
 
 impl Sink {
@@ -84,7 +88,7 @@ impl Sink {
             // The lock is released before the panic, which flushes through it.
             let result = with_stdout(|out| out.append_piece(bytes));
             if let Err(error) = result {
-                stdout_panic(&error);
+                stdout_panic(error);
             }
             return;
         }
@@ -107,10 +111,10 @@ impl Sink {
         let needed = self
             .len
             .checked_add(extra)
-            .unwrap_or_else(|| std::process::abort());
+            .unwrap_or_else(|| crate::os::abort());
         let mut cap = self.cap;
         while cap < needed {
-            cap = cap.checked_mul(2).unwrap_or_else(|| std::process::abort());
+            cap = cap.checked_mul(2).unwrap_or_else(|| crate::os::abort());
         }
         if cap == self.cap {
             return;
@@ -130,7 +134,7 @@ impl Sink {
     /// already, so a standard output sink cannot pad.
     fn pad(&mut self, mark: usize, width: usize, align: u8) {
         if self.kind != BUFFER || mark > self.len {
-            std::process::abort();
+            crate::os::abort();
         }
         // `sisu_pad` writes at most `width` bytes after the text, so make room for as many.
         self.reserve(width);
@@ -171,7 +175,7 @@ impl Sink {
         if self.kind == STDOUT {
             let result = with_stdout(crate::Stdout::finish_line);
             if let Err(error) = result {
-                stdout_panic(&error);
+                stdout_panic(error);
             }
         } else {
             self.put(b"\n");
@@ -192,10 +196,9 @@ fn escape(c: char, quote: char, buffer: &mut [u8; 10]) -> Option<&[u8]> {
         '\\' => b'\\',
         c if c == quote => u8::try_from(quote).expect("a quote should be ASCII"),
         c if c.is_control() || c == '\u{2028}' || c == '\u{2029}' => {
-            let total = buffer.len();
-            let mut rest = &mut buffer[..];
-            write!(rest, "\\u{{{:X}}}", u32::from(c)).expect("10 bytes should hold every escape");
-            let len = total - rest.len();
+            let mut writer = BufWriter::new(buffer);
+            write!(writer, "\\u{{{:X}}}", u32::from(c)).expect("10 bytes should hold every escape");
+            let len = writer.len();
             return Some(&buffer[..len]);
         }
         _ => return None,
@@ -499,7 +502,7 @@ unsafe fn sink_at<'a>(sink: *mut Sink) -> &'a mut Sink {
 )]
 unsafe fn bytes_at<'a>(bytes: *const u8, len: usize) -> &'a [u8] {
     // SAFETY: the caller promises `len` readable bytes at `bytes`.
-    unsafe { std::slice::from_raw_parts(bytes, len) }
+    unsafe { core::slice::from_raw_parts(bytes, len) }
 }
 
 /// Starts a sink over the standard output buffer at `sink`. Text goes to the buffer as the sink
@@ -727,7 +730,7 @@ pub unsafe extern "C" fn sisu_show_char(sink: *mut Sink, c: u32, quoted: bool) {
     // SAFETY: the caller promises that `sink` is started.
     let sink = unsafe { sink_at(sink) };
     let Some(c) = char::from_u32(c) else {
-        std::process::abort()
+        crate::os::abort()
     };
     if quoted {
         put_literal(sink, c.encode_utf8(&mut [0; 4]), '\'');

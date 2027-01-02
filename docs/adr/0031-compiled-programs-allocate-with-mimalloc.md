@@ -168,8 +168,36 @@ Each runtime archive exports all three symbols:
 - `sisu-runtime-system` forwards them to libc `malloc` and `free`.
 
 If the allocator returns null, both archives branch to a cold `sisu_runtime::alloc_oom` helper.
-That helper reports out-of-memory through `std::alloc::handle_alloc_error` as `sisu_alloc` does.
+That helper writes the out-of-memory message to stderr and aborts without
+`std::alloc::handle_alloc_error`.
 Because `sisu_free_fast` drops `(size, align)`, LLVM `-O2` deletes the dead capacity load in
 string, array, and pending drops. Codegen stays allocator-agnostic, and `--allocator` stays a
 link-time switch. Under `--rc-checks`, codegen keeps calling `sisu_alloc` and `sisu_free` so
 live-block tracking stays active.
+
+## Amendment, 2027-01-01: zeroed fast allocation for zero-filled arrays
+
+`crates/runtime-mimalloc/Cargo.toml` now pins `mimalloc` at `=3.7.3` (the original 2026-10-22
+decision pinned `=0.1.52`).
+
+A zero-filled array `[0; n]` previously allocated with `sisu_alloc_fast` and ran a fill loop
+over every element. For large buffers, that loop dirties every page at allocation time and raises
+peak RSS.
+
+Without `--rc-checks`, both runtime archives now also export `sisu_alloc_zeroed(size)`:
+
+- `sisu-runtime-mimalloc` forwards `sisu_alloc_zeroed` to `mi_zalloc`.
+- `sisu-runtime-system` forwards `sisu_alloc_zeroed` to libc `calloc(1, size)`.
+
+If the allocator returns null, both archives call `sisu_runtime::alloc_oom` as `sisu_alloc_fast`
+does. Codegen declares `sisu_alloc_zeroed` with `allockind("alloc,zeroed")` and
+`"alloc-family"="sisu-fast"`.
+
+In `@sisu_rc.fill.[T]`, codegen checks the filler bits and byte size for non-zero-sized scalars
+with alignment at most 8. Those scalars are `i8` through `i64`, `u8` through `u64`, `bool`, `char`,
+`f32`, and `f64`. For `f32` and `f64`, it compares the bitcast integer against zero. Thus `+0.0`
+takes the zeroed path when the allocation is large, while `-0.0` keeps its sign bit. When the bits
+are all zero and the allocation is at least 128 KiB, codegen calls `sisu_alloc_zeroed`. It then
+writes the three-word header and returns without a fill loop. Smaller fills keep `sisu_alloc_fast`
+and the fill loop because reused blocks clear faster through `memset`. Under `--rc-checks`, codegen
+keeps calling `sisu_alloc` and running the fill loop so live-block tracking stays active.

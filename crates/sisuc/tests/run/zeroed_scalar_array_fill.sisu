@@ -1,0 +1,59 @@
+// args: a b c d
+// GIVEN small (`n = 4`) and large (`>= 128 KiB`) runtime counts from `args.len()` and scalar fills
+//   (`i64`, `f64`, `f32`, `bool`, `char`), plus `-0.0`, dynamic `0`/`7`, `[0; 0]`, and `push`/`pop`
+// WHEN compiled and run
+// THEN zero values stay zeroed on both paths and `-0.0` keeps its sign bit. Dynamic fillers match,
+//   `[0; 0]` has length 0, and `push`/`pop` keeps its elements.
+fn fill_dynamic(v: i64, n: i64) -> [i64] { [v; n] }
+fn fill_f64(v: f64, n: i64) -> [f64] { [v; n] }
+fn fill_f32(v: f32, n: i64) -> [f32] { [v; n] }
+fn main(args: [string]) {
+    let n = args.len()
+    let big_i = n * 5_000
+    let big_c = n * 10_000
+    let big_b = n * 35_000
+    let mut zi = [0; n]
+    let zf64 = [0.0; n]
+    let nf64 = fill_f64(-0.0, n)
+    let zf32: [f32] = [0.0; n]
+    let nf32 = fill_f32(-0.0, n)
+    let zb = [false; n]
+    let zc = ['\0'; n]
+    let di = fill_dynamic(0, n)
+    let ni = fill_dynamic(7, n)
+    let empty = [0; 0]
+    let bzi = [0; big_i]
+    let bzf64 = [0.0; big_i]
+    let bnf64 = fill_f64(-0.0, big_i)
+    let bzf32: [f32] = [0.0; big_c]
+    let bnf32 = fill_f32(-0.0, big_c)
+    let bzb = [false; big_b]
+    let bzc = ['\0'; big_c]
+    print(zi[0] + zi[n - 1] + di[2] + ni[0] + ni[n - 1] + empty.len()) // 14
+    print(zf64[0].to_bits()) // 0
+    print(nf64[0].to_bits()) // 9223372036854775808
+    print(nf64[n - 1].to_bits()) // 9223372036854775808
+    print(zf32[0].to_bits()) // 0
+    print(nf32[0].to_bits()) // 2147483648
+    print(nf32[n - 1].to_bits()) // 2147483648
+    print(zb[0]) // false
+    print(zb[n - 1]) // false
+    print(zc[0] == '\0') // true
+    print(zc[n - 1] == '\0') // true
+    print(bzi[0] + bzi[big_i - 1]) // 0
+    print(bzf64[0].to_bits() + bzf64[big_i - 1].to_bits()) // 0
+    print(bnf64[0].to_bits()) // 9223372036854775808
+    print(bnf64[big_i - 1].to_bits()) // 9223372036854775808
+    print(bzf32[0].to_bits() + bzf32[big_c - 1].to_bits()) // 0
+    print(bnf32[0].to_bits()) // 2147483648
+    print(bnf32[big_c - 1].to_bits()) // 2147483648
+    print(bzb[0]) // false
+    print(bzb[big_b - 1]) // false
+    print(bzc[0] == '\0') // true
+    print(bzc[big_c - 1] == '\0') // true
+    zi.push(99)
+    print(zi.len()) // 5
+    print(zi[n]) // 99
+    print(zi.pop() ?? -1) // 99
+    print(zi.len()) // 4
+}

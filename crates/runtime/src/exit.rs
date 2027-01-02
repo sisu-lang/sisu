@@ -1,7 +1,7 @@
 //! Exit reporting for a failing `main` that returns `unit | E`.
 
-use std::io::Write;
-use std::slice;
+use alloc::vec::Vec;
+use core::slice;
 
 /// A borrowed UTF-8 byte range passed across the C ABI to [`sisu_main_failed`].
 #[repr(C)]
@@ -13,22 +13,21 @@ pub struct Str {
 
 /// Writes `error: ` and the first line, `caused by: ` and each remaining line, and
 /// `more causes were left out` when `left_out` is true.
-fn format_failure(lines: &[&[u8]], left_out: bool, out: &mut impl Write) -> std::io::Result<()> {
+fn format_failure(lines: &[&[u8]], left_out: bool, out: &mut Vec<u8>) {
     let Some((first, causes)) = lines.split_first() else {
-        return Ok(());
+        return;
     };
-    out.write_all(b"error: ")?;
-    out.write_all(first)?;
-    out.write_all(b"\n")?;
+    out.extend_from_slice(b"error: ");
+    out.extend_from_slice(first);
+    out.push(b'\n');
     for cause in causes {
-        out.write_all(b"caused by: ")?;
-        out.write_all(cause)?;
-        out.write_all(b"\n")?;
+        out.extend_from_slice(b"caused by: ");
+        out.extend_from_slice(cause);
+        out.push(b'\n');
     }
     if left_out {
-        out.write_all(b"more causes were left out\n")?;
+        out.extend_from_slice(b"more causes were left out\n");
     }
-    Ok(())
 }
 
 /// Reads `count` [`Str`] entries into byte slices.
@@ -82,15 +81,15 @@ pub unsafe extern "C" fn sisu_main_failed(lines: *const Str, count: u64, left_ou
     // SAFETY: the caller upholds the `# Safety` contract above.
     let slices = unsafe { read_lines(lines, count) };
     let mut buf = Vec::new();
-    if format_failure(&slices, left_out, &mut buf).is_ok() {
-        drop(std::io::stderr().write_all(&buf));
-    }
+    format_failure(&slices, left_out, &mut buf);
+    let _ = crate::os::write_all_fd(2, &buf);
 }
 
 #[cfg(test)]
 #[cfg_attr(coverage_nightly, coverage(off))]
 mod tests {
-    use std::ptr;
+    use alloc::vec::Vec;
+    use core::ptr;
 
     use super::{Str, format_failure, read_lines};
 
@@ -100,7 +99,7 @@ mod tests {
     #[test]
     fn format_failure_should_write_nothing_for_empty_lines() {
         let mut out = Vec::new();
-        format_failure(&[], false, &mut out).expect("writes to vec");
+        format_failure(&[], false, &mut out);
         assert_eq!(out, b"");
     }
 
@@ -110,7 +109,7 @@ mod tests {
     #[test]
     fn format_failure_should_write_single_error_line() {
         let mut out = Vec::new();
-        format_failure(&[b"built at 3"], false, &mut out).expect("writes to vec");
+        format_failure(&[b"built at 3"], false, &mut out);
         assert_eq!(out, b"error: built at 3\n");
     }
 
@@ -120,7 +119,7 @@ mod tests {
     #[test]
     fn format_failure_should_write_causes_and_left_out_line() {
         let mut out = Vec::new();
-        format_failure(&[b"top", b"mid", b"root"], true, &mut out).expect("writes to vec");
+        format_failure(&[b"top", b"mid", b"root"], true, &mut out);
         assert_eq!(
             out,
             b"error: top\ncaused by: mid\ncaused by: root\nmore causes were left out\n"
@@ -152,7 +151,7 @@ mod tests {
         #[expect(unsafe_code, reason = "tests raw pointer reading under Miri")]
         let slices = unsafe { read_lines(entries.as_ptr(), entries.len() as u64) };
         let mut out = Vec::new();
-        format_failure(&slices, false, &mut out).expect("writes to vec");
+        format_failure(&slices, false, &mut out);
         assert_eq!(out, b"error: top\ncaused by: \ncaused by: cause\n");
 
         // SAFETY: `count` is 0, so `lines` is never dereferenced.

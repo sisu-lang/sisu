@@ -67,3 +67,20 @@ result.
   limit once for each thread.
 - A value with very deep text still needs memory for that text. For example,
   `"{a:#}"` indents each line, so its output grows with the square of the depth.
+
+## Amendment: replace `stacker` with `psm` and two guard pages
+
+`sisu_stack_grow` no longer calls `stacker::maybe_grow`. The `#![no_std]`
+runtime checks the stack pointer directly with `psm::stack_pointer`. It reads
+the current thread's stack limit from the OS once (`pthread_getattr_np` on
+Linux, `pthread_get_stackaddr_np` and `pthread_get_stacksize_np` on macOS).
+
+When less than 100 KiB remains, `grow_and_run` allocates a new segment with
+`mmap` as `PROT_NONE`. It rounds the 1 MiB segment size up to a multiple of the
+OS page size and adds two guard pages, one at each end. It calls `mprotect` on
+the middle pages with `PROT_READ | PROT_WRITE` and runs the body on them with
+`psm::on_stack`. When the body returns, `SegmentGuard` restores the previous
+stack limit and unmaps the whole range with `munmap`.
+
+`STACK_LIMIT` stays process-global while Sisu programs run on one thread. It
+must move to per-thread storage before ADR 0063 Stage 1 spawns threads.

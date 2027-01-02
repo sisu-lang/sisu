@@ -544,7 +544,8 @@ dependencies = [
 name = "sisu-runtime"
 version = "0.1.0"
 dependencies = [
- "stacker",
+ "libc",
+ "psm",
 ]
 
 [[package]]
