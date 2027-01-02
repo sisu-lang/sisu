@@ -183,6 +183,10 @@ KNOWN: list[tuple[str, str, int | str]] = [
     # Deeply nested inlined `filter` loops trigger superlinear LLVM `-O2` optimization growth.
     # Sizes 4/8/16/32 give r1=2.80, r2=3.86, r3=4.20 (2.57G Ir at 8n).
     ("filter count chain -O2", "optimize", 1069),
+    # LLVM `-O2` scales superlinearly on many side-by-side early returns in one function.
+    # Hand-written `match` with `Err(e) => return Err(e)` shows the same cost at -O2.
+    ("questions side by side -O2", "optimize", 1089),
+    ("questions side by side -O2", "object", 1089),
 ]
 ANNOTATE = ["callgrind_annotate", "--inclusive=yes", "--threshold=100", "--show=Ir", "--auto=no"]
 DIAGNOSTIC = re.compile(r"^(error|warning)\[([EW]\d{4})\]")

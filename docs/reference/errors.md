@@ -302,7 +302,7 @@ The last expression of a function body is its value, so a `unit | E` body that e
 
 ## A main that fails
 
-`main` can return a `unit | E`. On failure, it flushes standard output and writes `error: ` with the error text to standard error. Then it exits with code 1. Each `source()` error follows on a `caused by: ` line, up to 32 causes. After 32 causes, the program writes `more causes were left out`.
+`main` can return a `unit | E`. On failure, it flushes standard output and writes `error: ` with the error text to standard error. Then it exits with code 1. Each `source()` error follows on a `caused by: ` line, up to 32 causes. When more than 32 causes exist, the program writes `more causes were left out` after the 32nd cause.
 
 ```sisu fails
 fn check(text: string) -> i64 | string {
