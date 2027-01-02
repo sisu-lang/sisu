@@ -139,7 +139,7 @@ impl Checker<'_> {
             self.read_parked(parked, &receiver, receiver_expr);
             return self.call_of_rejected_method(site.name, args, reported);
         }
-        let picked = match self.pick_required(ty, site, span, &found) {
+        let picked = match self.pick_required(ty, dot, site, span, &found) {
             Ok(picked) => picked,
             Err(reported) => {
                 self.read_parked(parked, &receiver, receiver_expr);
@@ -316,6 +316,7 @@ impl Checker<'_> {
     fn pick_required(
         &mut self,
         ty: Type,
+        dot: Dot,
         site: Site<'_>,
         span: Span,
         found: &[Required],
@@ -326,7 +327,7 @@ impl Checker<'_> {
             // and unknown: a method that its walk did not reach is no error, and nor is one that
             // it did, whatever the call is.
             _ if unknown => Err(self.proof(span)), // proof: unknown state
-            [] => Err(self.no_bound_method(ty, site.name)),
+            [] => Err(self.no_bound_method(ty, dot, site.name)),
             [one] => Ok(*one),
             _ => {
                 if Self::context_failed(site) {
@@ -384,13 +385,13 @@ impl Checker<'_> {
     /// Reports that the type parameter `ty` has no method `name`: no interface of its bounds
     /// declares one. The help adds the bound, when exactly one interface of the program declares
     /// a method of that name and it takes no type parameters.
-    fn no_bound_method(&mut self, ty: Type, name: &ast::Ident) -> Reported {
+    fn no_bound_method(&mut self, ty: Type, dot: Dot, name: &ast::Ident) -> Reported {
         let add = match self.declaring.get(&name.name).map(Vec::as_slice) {
             Some(&[only]) => self.add_bound(ty, only),
             _ => None,
         };
         let d = DiagnosticKind::NoMember {
-            owner: self.type_name(ty),
+            owner: self.type_name(dot.owner(ty)),
             kind: Definition::Method,
             name: name.name.to_string(),
             at: name.span,

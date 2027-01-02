@@ -10,14 +10,6 @@ error[E0032]: the `break` values of this loop have different types
    |                |
    |                `[i64]`
 
-warning[W0015]: `a` can be `None`, and then this writes the word "None"
-  --> E0032-origin-break.sisu:19:11
-   |
-19 |     print(a)
-   |           ^
-   |
-   = help: use `if let`, give a default with `??`, or call `a.to_string()` to write "None" on purpose
-
 error[E0032]: the `break` values of this loop have different types
   --> E0032-origin-break.sisu:22:13
    |
@@ -53,6 +45,14 @@ error[E0032]: expected `i64`, found `None`
    |
 45 |         break 1 + None
    |                   ^^^^
+
+warning[W0015]: `a` can be `None`, and then this writes the word "None"
+  --> E0032-origin-break.sisu:19:11
+   |
+19 |     print(a)
+   |           ^
+   |
+   = help: use `if let`, give a default with `??`, or call `a.to_string()` to write "None" on purpose
 
 sisu: 5 errors, 1 warning
 sisu: for more on a code, run `sisu explain <code>`: E0032, W0015

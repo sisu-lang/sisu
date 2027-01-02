@@ -3,12 +3,6 @@ error[E0063]: `Point` has no field `y`
   |
 7 |     print(p.y)
   |             ^
-  |
-help: a field with a similar name exists: `x`
-  |
-7 -     print(p.y)
-7 +     print(p.x)
-  |
 
 sisu: 1 error
 sisu: for more on a code, run `sisu explain <code>`: E0063

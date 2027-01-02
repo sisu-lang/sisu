@@ -113,6 +113,50 @@ fn main() {{
 }
 
 #[test]
+fn assign_to_capture_should_suppress_never_reassigned_on_outer_mut_bindings() {
+    // GIVEN outer `let mut`, `mut` parameter, and `mut self` bindings mutated inside closures
+    // WHEN checked across direct, read-then-write, and nested closure writes
+    // THEN each reports E0202 and emits no W0002 on the touched binding
+    let cases = [
+        (
+            "let mut local",
+            "fn main() {\n    let mut total = 0\n    let bump = () => total = 1\n    let _ = bump\n    print(total)\n}\n",
+        ),
+        (
+            "read then write local",
+            "fn main() {\n    let mut total = 0\n    let bump = () => {\n        print(total)\n        total = 1\n    }\n    let _ = bump\n    print(total)\n}\n",
+        ),
+        (
+            "nested closure write",
+            "fn main() {\n    let mut total = 0\n    let outer = () => {\n        let inner = () => total = 1\n        let _ = inner\n    }\n    let _ = outer\n    print(total)\n}\n",
+        ),
+        (
+            "mut parameter",
+            "fn f(mut total: i64) {\n    let bump = () => total = 1\n    let _ = bump\n    print(total)\n}\nfn main() {\n    let mut x = 0\n    f(mut x)\n    print(x)\n}\n",
+        ),
+        (
+            "mut self",
+            "struct Point {\n    x: i64\n    fn reset(mut self) {\n        let c = () => self.x = 0\n        let _ = c\n    }\n}\nfn main() {\n    let mut p = Point(x: 1)\n    p.reset()\n    print(p.x)\n}\n",
+        ),
+        (
+            "nested closure mut self",
+            "struct Point {\n    x: i64\n    fn reset(mut self) {\n        let outer = () => {\n            let inner = () => self.x = 0\n            let _ = inner\n        }\n        let _ = outer\n    }\n}\nfn main() {\n    let mut p = Point(x: 1)\n    p.reset()\n    print(p.x)\n}\n",
+        ),
+    ];
+    for (row, src) in cases {
+        let ds = crate::front_end::front_end(src).1;
+        assert!(
+            ds.iter().any(|d| d.code() == Code::AssignToCapture),
+            "row `{row}`: expected E0202 in {ds:?}"
+        );
+        assert!(
+            !ds.iter().any(|d| d.code() == Code::NeverReassigned),
+            "row `{row}`: unexpected W0002 in {ds:?}"
+        );
+    }
+}
+
+#[test]
 fn closure_param_mode_mismatches_should_report_e0201_for_all_six_pairs() {
     // GIVEN an expected function type and a closure with a different parameter mode
     // WHEN checked across all six `(expected, actual)` pairs of plain, `mut`, and `move`

@@ -1,9 +1,3 @@
-warning[W0002]: `lines` is never reassigned, so its `mut` changes nothing for the caller
-  --> E0183-for-mut-param.sisu:13:14
-   |
-13 | fn drain(mut lines: Lines) {
-   |              ^^^^^ never reassigned
-
 error[E0183]: `lines` is move-only, so this needs `move`
   --> E0183-for-mut-param.sisu:14:14
    |
@@ -11,6 +5,12 @@ error[E0183]: `lines` is move-only, so this needs `move`
    |              ^^^^^ `lines` is a `mut` parameter, so it does not own its value
    |
    = help: write `while let s = lines.next()`
+
+warning[W0002]: `lines` is never reassigned, so its `mut` changes nothing for the caller
+  --> E0183-for-mut-param.sisu:13:14
+   |
+13 | fn drain(mut lines: Lines) {
+   |              ^^^^^ never reassigned
 
 sisu: 1 error, 1 warning
 sisu: for more on a code, run `sisu explain <code>`: E0183, W0002

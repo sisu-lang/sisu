@@ -1416,7 +1416,7 @@ impl Checker<'_> {
     }
 
     /// Counts a write, and gives the stamp to put on what it writes.
-    fn write_stamp(&mut self) -> u32 {
+    pub(super) fn write_stamp(&mut self) -> u32 {
         self.body.state.writes += 1;
         self.body.state.writes
     }
@@ -1460,6 +1460,7 @@ impl Checker<'_> {
             if self.in_closure()
                 && let Some((local, raw_ty, _, _)) = self.resolve_capture(name, target.span, true)
             {
+                self.mark_capture_written(name);
                 let closure_at = self
                     .active_closure_at()
                     .expect("in_closure should imply an active closure header");
@@ -1567,6 +1568,7 @@ impl Checker<'_> {
         if self.in_closure()
             && let Some((local, ty)) = self.resolve_capture_self(target.span)
         {
+            self.mark_capture_self_written();
             let closure_at = self
                 .active_closure_at()
                 .expect("in_closure should imply an active closure header");
@@ -1686,7 +1688,7 @@ impl Checker<'_> {
     ) -> Result<(FoundField, Option<Reported>), Reported> {
         let ty = ty?;
         let TypeKind::Optional(payload) = ty.kind() else {
-            return Ok((self.find_field(ty, base, name, access)?, None));
+            return Ok((self.find_field(ty, None, base, name, access)?, None));
         };
         let (found, reported) = self.field_of_payload(payload, base, name, access)?;
         // The field is an array or an optional array, which the `push` writes.
@@ -1966,7 +1968,7 @@ impl Checker<'_> {
                     let (ty, reported) = (failed.ty, failed.reported());
                     // As `?.` does, report the field and give no type.
                     if let Some(ty) = ty {
-                        let _ = self.find_field(ty, base, name, access);
+                        let _ = self.find_field(ty, None, base, name, access);
                     }
                     self.reassign_for(target, change);
                     return CheckedPlace::failed(Some(reported));
@@ -2026,7 +2028,7 @@ impl Checker<'_> {
             self.read_root(root);
             return self.optional_struct_place(target, (base, name), &checked, change);
         }
-        let (owner, index, ty) = match self.find_field(holder, base, name, change.access()) {
+        let (owner, index, ty) = match self.find_field(holder, None, base, name, change.access()) {
             Ok(found) => found,
             Err(reported) => {
                 self.read_root(root);
@@ -2226,7 +2228,7 @@ impl Checker<'_> {
         (payload, scrutinee): (Type, tir::Expr),
         change: Change,
     ) -> CheckedPlace {
-        let (owner, index, ty) = match self.find_field(payload, base, name, change.access()) {
+        let (owner, index, ty) = match self.find_field(payload, None, base, name, change.access()) {
             Ok(found) => found,
             Err(reported) => {
                 self.reassign_for(target, change);

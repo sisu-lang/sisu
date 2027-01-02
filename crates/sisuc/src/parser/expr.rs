@@ -837,7 +837,7 @@ impl<'a> Parser<'a> {
         let close = self.expect(&TokenKind::RBracket)?.span;
         let bound = |bound: &Option<Expr>| bound.as_ref().map(|e| self.colon_bound(e));
         let form = ForeignRange::Colon {
-            base: self.line_text(base.span).into_owned(),
+            base: self.quote(base.span),
             base_place: is_place(base) && is_named(base),
             start: bound(&start),
             end: bound(&end),
@@ -874,7 +874,7 @@ impl<'a> Parser<'a> {
         if starts_negative(e) {
             ColonBound::Negative
         } else {
-            ColonBound::Plain(self.line_text(e.span).into_owned())
+            ColonBound::Plain(self.quote(e.span))
         }
     }
 

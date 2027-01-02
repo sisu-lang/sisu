@@ -1,3 +1,11 @@
+error[E0183]: `lines` is move-only, so this needs `move`
+  --> E0183-for-let-mut.sisu:15:14
+   |
+15 |     for s in lines {
+   |              ^^^^^ this would copy `lines`, and `lines` has no copy
+   |
+   = help: write `for s in move lines` to consume it, or `while let s = lines.next()` to keep it
+
 warning[W0002]: `lines` is never reassigned
   --> E0183-for-let-mut.sisu:14:13
    |
@@ -9,14 +17,6 @@ help: declare it with `let`
 14 -     let mut lines = Lines()
 14 +     let lines = Lines()
    |
-
-error[E0183]: `lines` is move-only, so this needs `move`
-  --> E0183-for-let-mut.sisu:15:14
-   |
-15 |     for s in lines {
-   |              ^^^^^ this would copy `lines`, and `lines` has no copy
-   |
-   = help: write `for s in move lines` to consume it, or `while let s = lines.next()` to keep it
 
 sisu: 1 error, 1 warning
 sisu: for more on a code, run `sisu explain <code>`: E0183, W0002

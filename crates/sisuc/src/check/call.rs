@@ -44,8 +44,20 @@ pub(super) enum Dot {
     Safe,
     /// The check of `receiver.method(args)` on the payload of an optional `receiver`. The user
     /// wrote `.` on the optional, so the call is neither of the others. `failed` says that the
-    /// check of the optional failed: the payload has no value of its own in any case.
-    Payload { failed: bool },
+    /// check of the optional failed: the payload has no value of its own in any case. `outer` is
+    /// the optional receiver's full type, so a missing-member error names `T?` instead of `T`.
+    Payload { failed: bool, outer: Type },
+}
+
+impl Dot {
+    /// The receiver type to show in a missing-member diagnostic: the optional outer type for `.`
+    /// on an optional, or the checked type otherwise.
+    pub(super) fn owner(self, inner: Type) -> Type {
+        match self {
+            Self::Payload { outer, .. } => outer,
+            Self::Plain | Self::Safe => inner,
+        }
+    }
 }
 
 /// The method that a call written as a function names.
@@ -316,6 +328,7 @@ impl Checker<'_> {
         }
         self.reject_array_lacking(callee, first_checked.as_ref(), rest)?;
         let at = names::Site::new(Position::Callee, false);
+        let all_labeled = args.iter().all(|a| a.label.is_some());
         let kind = self
             .wrong_kind(callee.name, callee.span, at, answer)
             .unwrap_or_else(|| {
@@ -324,7 +337,7 @@ impl Checker<'_> {
                     name: callee.name.to_string(),
                     at: callee.span,
                     suggestion: (!skip_suggestion)
-                        .then(|| self.function_suggestion(callee))
+                        .then(|| self.function_suggestion(callee, all_labeled))
                         .flatten(),
                 }
             });
@@ -334,9 +347,11 @@ impl Checker<'_> {
         Err(Poisoned::untyped(reported))
     }
 
-    /// The function, class or conversion with a name like `callee`, or another language's name
-    /// for one, as a fix. After an unlabeled `break`, an open loop label is not a candidate.
-    fn function_suggestion(&self, callee: &ast::Ident) -> Option<Suggestion> {
+    /// The function, struct or conversion with a name like `callee`, or another language's name
+    /// for one, as a fix. Struct constructors are included only when every argument is labeled (or
+    /// there are none), and language-internal structs such as `Range` are excluded. After an
+    /// unlabeled `break`, an open loop label is not a candidate.
+    fn function_suggestion(&self, callee: &ast::Ident, all_labeled: bool) -> Option<Suggestion> {
         let name = callee.name.as_str();
         let at_start = self.starts_break_value(callee.span);
         let functions = (self.names.function_names())
@@ -361,7 +376,16 @@ impl Checker<'_> {
                 kind: Definition::Function,
                 name: prelude.to_string(),
             }),
-            None => suggestion(name, functions.chain(self.class_names())),
+            None if all_labeled => suggestion(
+                name,
+                functions.chain(
+                    self.names
+                        .struct_names()
+                        .filter(|&sym| !self.names.is_lang_name(sym))
+                        .map(|s| (s.as_str(), Definition::Struct)),
+                ),
+            ),
+            None => suggestion(name, functions),
         }
     }
 
@@ -1148,8 +1172,14 @@ impl Checker<'_> {
                     {
                         self.read_parked_for(parked.take(), &receiver, receiver_expr, safe_method);
                         self.refuse_builtin(receiver_expr, ty, method, args);
-                        let result =
-                            self.array_method(span, (receiver, receiver_expr), ty, method, args);
+                        let result = self.array_method(
+                            span,
+                            dot,
+                            (receiver, receiver_expr),
+                            ty,
+                            method,
+                            args,
+                        );
                         self.finish_defaulted(defaulted, result.is_ok(), span);
                         return result;
                     }
@@ -1184,7 +1214,7 @@ impl Checker<'_> {
                 }
                 Some(ty) if ty.is_number() => {
                     self.refuse_builtin(receiver_expr, ty, method, args);
-                    let result = self.number_method(span, receiver, ty, method, args);
+                    let result = self.number_method(span, dot, receiver, ty, method, args);
                     self.finish_defaulted(defaulted, result.is_ok(), span);
                     return result;
                 }
@@ -1509,7 +1539,7 @@ impl Checker<'_> {
     ) -> ReceiverCheck {
         let errors = self.diagnostics.errors();
         let failed = match dot {
-            Dot::Payload { failed } => failed,
+            Dot::Payload { failed, .. } => failed,
             Dot::Plain | Dot::Safe => receiver.is_err(),
         };
         let (safe_place, guard, reported) = if failed {

@@ -78,12 +78,7 @@ error[E0021]: cannot assign to this expression
 28 |     xs[1..][0] = if c.xs.len() > 1 {
    |     ^^^^^^^ a range index gives a new value
    |
-   = help: write `xs[1 + 0] = if c.xs.len() > 1 {
-                   let y = 1
-                   y * 2
-               } else {
-                   3
-               }`; a range index counts from its start
+   = help: write `xs[1 + 0] = ...`; a range index counts from its start
 
 error[E0021]: cannot assign to this expression
   --> E0021-range-comments.sisu:34:5

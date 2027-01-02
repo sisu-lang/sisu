@@ -1043,6 +1043,7 @@ impl Checker<'_> {
     pub(super) fn number_method(
         &mut self,
         span: Span,
+        dot: super::call::Dot,
         receiver: Checked,
         ty: Type,
         method: &ast::Ident,
@@ -1103,13 +1104,14 @@ impl Checker<'_> {
                 || from_bytes_endian(method.name.as_str()).is_some()
             {
                 let call_hint = self.static_call_hint(ty, method.name.as_str(), args);
-                let d = no_member_static(Definition::Method, self.type_name(ty), method, call_hint);
+                let owner = self.type_name(dot.owner(ty));
+                let d = no_member_static(Definition::Method, owner, method, call_hint);
                 return self.rejected_lookup(d, method, args);
             }
             if let Some(&reported) = self.rejected_methods.get(&method.name) {
                 return self.call_of_rejected_method(method, args, reported);
             }
-            let owner = self.type_name(ty);
+            let owner = self.type_name(dot.owner(ty));
             let mut names: Vec<&str> = METHODS
                 .iter()
                 .filter(|(_, class, ..)| class.matches(ty))
