@@ -8746,6 +8746,82 @@ fn main() {
             (Code::CannotInfer, (9, 13, "None")),
         ],
     ),
+    (
+        "tied_arg_shared_non_local_with_deferred_coalesce",
+        "\
+interface Has<U> { type Part }
+struct A: Has<i64?> { type Part = string? }
+struct Two<X, Y> { a: X; b: Y }
+interface Has2 { type Item }
+fn get_opt<T: Has2>(_a: T?) -> T.Item? { None }
+fn tie_ret<T: Has<U>, U, V>(_a: T, _u: U, t: Two<V, T.Part>) -> V { t.a }
+fn main() {
+    let n = None
+    let v = get_opt(n)
+    let u = v ?? tie_ret(A(), n, Two(a: 1, b: None))
+    let _z = [n, Some(u)]
+}
+",
+        &[(Code::CannotInfer, (8, 13, "None"))],
+    ),
+    (
+        "tied_arg_shared_non_local_with_deferred_if_else",
+        "\
+interface Has<U> { type Part }
+struct A: Has<i64?> { type Part = string? }
+struct Two<X, Y> { a: X; b: Y }
+interface Has2 { type Item }
+fn get_opt<T: Has2>(_a: T?) -> T.Item? { None }
+fn tie_ret<T: Has<U>, U, V>(_a: T, _u: U, t: Two<V, T.Part>) -> V { t.a }
+fn main() {
+    let n = None
+    let v = get_opt(n)
+    let u = if true { v } else { Some(tie_ret(A(), n, Two(a: 1, b: None))) }
+    let _z = [n, u]
+}
+",
+        &[(Code::CannotInfer, (8, 13, "None"))],
+    ),
+    (
+        "tied_arg_shared_non_local_with_deferred_array",
+        "\
+interface Has<U> { type Part }
+struct A: Has<i64?> { type Part = string? }
+struct Two<X, Y> { a: X; b: Y }
+interface Has2 { type Item }
+fn get_opt<T: Has2>(_a: T?) -> T.Item? { None }
+fn tie_ret<T: Has<U>, U, V>(_a: T, _u: U, t: Two<V, T.Part>) -> V { t.a }
+fn main() {
+    let n = None
+    let v = get_opt(n)
+    let u = [v, Some(tie_ret(A(), n, Two(a: 1, b: None)))]
+    let _z = [n, u[0]]
+}
+",
+        &[(Code::CannotInfer, (8, 13, "None"))],
+    ),
+    (
+        "tied_arg_shared_non_local_with_second_local",
+        "\
+interface Has<U> { type Part }
+struct A: Has<i64?> { type Part = string? }
+struct Two<X, Y> { a: X; b: Y }
+interface Has2 { type Item }
+fn get_opt<T: Has2>(_a: T?) -> T.Item? { None }
+fn tie_ret<T: Has<U>, U, V>(_a: T, _u: U, t: Two<V, T.Part>) -> V { t.a }
+fn main() {
+    let n = None
+    let b = None
+    let v = get_opt(n)
+    let u = v ?? tie_ret(A(), n, Two(a: 1, b: None))
+    let _z = [b, Some(u)]
+}
+",
+        &[
+            (Code::CannotInfer, (8, 13, "None")),
+            (Code::CannotInfer, (9, 13, "None")),
+        ],
+    ),
 ];
 
 const UNSETTLED_DEFERRED_JOIN_CONTROL_ROWS: &[SpanRow] = &[
