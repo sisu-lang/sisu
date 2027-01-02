@@ -810,6 +810,7 @@ impl Checker<'_> {
     /// at its call (see `broken_member`), and an open `Any` reports E0050.
     pub(in crate::check) fn report_left_waiting(&mut self) {
         let mut deferred_joins: Vec<(Type, Vec<Type>)> = Vec::new();
+        let mut non_local_teardown: Vec<Type> = Vec::new();
         for id in self.table.left_waiting() {
             let entry = &self.table_state.obligations[id.0];
             let obligation = match entry {
@@ -847,10 +848,7 @@ impl Checker<'_> {
                     let (_, tys) = entry
                         .deferred_types()
                         .expect("these five deferred checks should carry watched types");
-                    let tys: Vec<Type> = tys.to_vec();
-                    for ty in tys {
-                        self.table.poison_non_local(ty);
-                    }
+                    non_local_teardown.extend_from_slice(tys);
                     continue;
                 }
                 crate::check::generic::DeferredCheck::Join(entry) => {
@@ -876,28 +874,26 @@ impl Checker<'_> {
             let need = need_method.map(|method| self.block_need(method.as_str(), ty));
             let _ = self.check_applied_bound(at, ty, &resolved_bound, need, implied);
         }
-        // Pass 1 suppresses cascades for joins whose watched types already failed before any
-        // teardown poisoning runs, so un-errored chained joins cannot poison user locals.
+        // Pass 1 suppresses cascades for joins whose watched types already failed. All teardown
+        // poisoning (`non_local_teardown` and `poison_deferred_join`) runs after Pass 1, so
+        // sibling deferred checks and un-errored joins cannot poison user locals.
         let mut remaining = Vec::new();
         for (result_ty, tys) in deferred_joins {
-            let watched_reported = tys
-                .iter()
-                .any(|&ty| ty != result_ty && self.table.reported_open(ty));
-            if watched_reported {
+            if self.table.slice_reported_open(&tys) {
                 self.table.poison(result_ty);
-                for ty in tys {
-                    self.table.poison_non_local(ty);
-                }
+                non_local_teardown.extend(tys);
             } else {
                 remaining.push((result_ty, tys));
             }
         }
-        // Pass 2 tears down un-errored joins without poisoning user locals.
+        // Pass 2 tears down un-errored joins and non-local watched types without poisoning user
+        // locals.
         for (result_ty, tys) in remaining {
             self.table.poison_deferred_join(result_ty);
-            for ty in tys {
-                self.table.poison_non_local(ty);
-            }
+            non_local_teardown.extend(tys);
+        }
+        for ty in non_local_teardown {
+            self.table.poison_non_local(ty);
         }
     }
 

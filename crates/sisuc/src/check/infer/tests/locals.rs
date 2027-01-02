@@ -1984,13 +1984,10 @@ fn promote_deferred_join_should_walk_shared_dag_linearly() {
         );
         steps
     };
-    let (a, b, c) = (measure(40, false), measure(80, false), measure(120, false));
-    crate::mir::tests::assert_near_linear_for("promote deferred DAG asc: ", a, b, c);
-    let (c_desc, b_desc, a_desc) = (measure(120, true), measure(80, true), measure(40, true));
-    crate::mir::tests::assert_near_linear_for(
-        "promote deferred DAG desc: ",
-        a_desc,
-        b_desc,
-        c_desc,
-    );
+    crate::mir::tests::assert_near_linear_for_at("promote deferred DAG asc: ", 16, |n| {
+        measure(n, false)
+    });
+    crate::mir::tests::assert_near_linear_for_at("promote deferred DAG desc: ", 16, |n| {
+        measure(n, true)
+    });
 }

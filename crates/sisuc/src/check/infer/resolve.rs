@@ -23,16 +23,7 @@ impl Table {
     #[cfg(test)]
     #[cfg_attr(coverage_nightly, coverage(off))]
     pub(in crate::check) fn mark_local(&mut self, ty: Type) {
-        self.mark_local_in(ty, None, None);
-    }
-
-    pub(super) fn mark_local_in(
-        &mut self,
-        ty: Type,
-        owner: Option<LocalOwner>,
-        int_use: Option<Span>,
-    ) {
-        self.mark_local_as(ty, MarkLocal::Local, owner, int_use);
+        self.mark_local_as(ty, MarkLocal::Local, None, None);
     }
 
     pub(super) fn mark_local_as(

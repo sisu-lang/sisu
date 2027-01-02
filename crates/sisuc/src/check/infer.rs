@@ -516,9 +516,9 @@ pub(super) struct Table {
     next_held_id: u32,
     /// Maps each live held argument's ID to its current index in `held`.
     held_index: FxHashMap<u32, usize>,
-    /// Interned types walked by `mark_local`, with whether an owner already walked them.
+    /// Interned types that `mark_local_as` walked, storing each type's `(promoted, owned)` state.
     local_marked: FxHashMap<Type, LocalMark>,
-    /// Deferred `(ty, owner)` propagations skipped when `local_marked` already held `Owned`.
+    /// Deferred `(ty, owner)` propagations queued when `LocalMark.owned` is already true.
     pending_owners: Vec<(Type, LocalOwner)>,
     /// Deferred `(ty, origin)` propagations whose targets hold only local open variables, flushed
     /// at function end.
@@ -659,7 +659,7 @@ impl Table {
             return;
         }
         let owner = (!decl.in_prelude()).then_some(LocalOwner { name, decl, ty });
-        self.mark_local_in(ty, owner, None);
+        self.mark_local_as(ty, MarkLocal::Local, owner, None);
     }
 
     fn set_owner(&mut self, root: u32, owner: LocalOwner) {
