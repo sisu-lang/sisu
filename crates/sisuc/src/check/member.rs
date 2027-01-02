@@ -181,7 +181,11 @@ impl Checker<'_> {
                 .token_in_gap(Span::new(receiver.span.end(), name.span.start()), "?");
             let tried = self.check_try_of(receiver.span.to(q_span), q_span, receiver, scrutinee);
             let result_try_q = tried.is_ok().then_some((receiver.span, q_span));
-            if self.take_parked(receiver).is_some() {
+            let had_parked = self.take_parked(receiver).is_some();
+            if had_parked
+                || (name.name.as_str() == "pop"
+                    && type_of(&tried).is_some_and(|ty| matches!(ty.kind(), TypeKind::Array(_))))
+            {
                 let temp_place = match &tried {
                     Ok(expr) => super::place::CheckedPlace::temporary_push(
                         expr.ty,
@@ -1611,15 +1615,25 @@ impl Checker<'_> {
         write: bool,
         unwrap: UnwrapHelp,
     ) -> Diagnostic {
-        let result_q = (fix && !write)
-            .then_some(self.body.hints.flags.result_try_q)
-            .flatten()
+        let from_result_q = self
+            .body
+            .hints
+            .flags
+            .result_try_q
             .filter(|&(recv, _)| recv == receiver.span)
             .map(|(_, q)| q);
+        let (access, result_q) = if from_result_q.is_some() && write {
+            (None, None)
+        } else {
+            (
+                fix.then(|| Span::new(receiver.span.end(), name.span.start())),
+                fix.then_some(from_result_q).flatten(),
+            )
+        };
         DiagnosticKind::MayBeNone {
             value: path(receiver),
             at: receiver.span,
-            access: fix.then(|| Span::new(receiver.span.end(), name.span.start())),
+            access,
             write,
             peel: None,
             result_q,
