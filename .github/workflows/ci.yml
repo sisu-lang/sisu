@@ -94,7 +94,7 @@ jobs:
         with:
           tool: cargo-nextest
       - uses: ./.github/actions/install-llvm
-      - run: sudo apt-get update && sudo apt-get install --yes valgrind
+      - run: sudo apt-get update && sudo apt-get install --yes valgrind mold
       - id: nextest
         run: cargo nextest run --workspace --locked --profile ci --partition slice:${{ matrix.part }}/2
       # The next five steps run when the test step ran, whatever its result; the filter check runs
@@ -179,7 +179,7 @@ jobs:
         with:
           tool: cargo-nextest
       - uses: ./.github/actions/install-llvm
-      - run: sudo apt-get update && sudo apt-get install --yes valgrind
+      - run: sudo apt-get update && sudo apt-get install --yes valgrind mold
       - id: nextest
         run: cargo nextest run -p sisuc --test cases --locked --profile memory
       # Warns about tests over their time budget (CODING_STANDARDS.md, Tests). It never fails the
@@ -213,7 +213,7 @@ jobs:
         with:
           tool: cargo-nextest
       - uses: ./.github/actions/install-llvm
-      - run: sudo apt-get update && sudo apt-get install --yes valgrind
+      - run: sudo apt-get update && sudo apt-get install --yes valgrind mold
       # Run all platform checks and memory tests, skipping the platform-independent form matrix.
       - run: cargo nextest run --workspace --locked --profile ci --ignore-default-filter -E 'not binary(form_matrix)'
 
