@@ -48,6 +48,14 @@ fn set_reason(message: &str) {
     });
 }
 
+fn record_error(error: &io::Error) -> i64 {
+    let status = status_of(error);
+    if status == OTHER {
+        set_reason(&reason(error));
+    }
+    status
+}
+
 fn store(read: io::Result<Vec<u8>>) -> i64 {
     match read {
         Ok(bytes) => match String::from_utf8(bytes) {
@@ -59,13 +67,7 @@ fn store(read: io::Result<Vec<u8>>) -> i64 {
             }
             Err(_) => NOT_UTF8,
         },
-        Err(error) => {
-            let status = status_of(&error);
-            if status == OTHER {
-                set_reason(&reason(&error));
-            }
-            status
-        }
+        Err(error) => record_error(&error),
     }
 }
 
@@ -155,13 +157,7 @@ pub unsafe extern "C" fn sisu_file_write(
     // writes and `Interrupted` until all bytes are written or an error occurs.
     match std::fs::write(path, text_bytes) {
         Ok(()) => OK,
-        Err(error) => {
-            let status = status_of(&error);
-            if status == OTHER {
-                set_reason(&reason(&error));
-            }
-            status
-        }
+        Err(error) => record_error(&error),
     }
 }
 
@@ -327,8 +323,8 @@ mod tests {
     }
 
     /// GIVEN a temporary directory path
-    /// WHEN `sisu_file_write` writes, truncates, and `sisu_file_read` reads files and a directory
-    /// THEN round-trip text, empty files, invalid UTF-8, directory errors, and missing files behave
+    /// WHEN `sisu_file_write` and `sisu_file_read` access files, a directory, and missing paths
+    /// THEN round-trip text, empty files, invalid UTF-8, directory errors, and missing paths behave
     /// as specified
     #[test]
     #[cfg_attr(miri, ignore = "Miri's isolation refuses file calls")]
@@ -380,6 +376,22 @@ mod tests {
         assert_ne!(dir_reason, "");
         assert!(!dir_reason.contains(" (os error "));
 
+        // Writing to a directory fails with `OTHER` and a non-empty reason without `(os error N)`.
+        // SAFETY: `dir_path` and `first` are non-null and readable for their lengths.
+        #[expect(unsafe_code, reason = "calls the runtime's C ABI function")]
+        let status = unsafe {
+            sisu_file_write(
+                dir_path.as_ptr(),
+                dir_path.len(),
+                first.as_ptr(),
+                first.len(),
+            )
+        };
+        assert_eq!(status, OTHER);
+        let write_dir_reason = read_reason();
+        assert_ne!(write_dir_reason, "");
+        assert!(!write_dir_reason.contains(" (os error "));
+
         // Reading a missing file fails with `NOT_FOUND`.
         let missing = dir.join("missing.txt");
         let missing_path = missing
@@ -389,6 +401,24 @@ mod tests {
         // SAFETY: `missing_path` is non-null and readable for its length.
         #[expect(unsafe_code, reason = "calls the runtime's C ABI function")]
         let status = unsafe { sisu_file_read(missing_path.as_ptr(), missing_path.len()) };
+        assert_eq!(status, NOT_FOUND);
+
+        // Writing under a missing parent directory fails with `NOT_FOUND`.
+        let missing_parent = dir.join("missing/file.txt");
+        let missing_parent_path = missing_parent
+            .to_str()
+            .expect("missing parent path should be UTF-8")
+            .as_bytes();
+        // SAFETY: `missing_parent_path` and `first` are non-null and readable for their lengths.
+        #[expect(unsafe_code, reason = "calls the runtime's C ABI function")]
+        let status = unsafe {
+            sisu_file_write(
+                missing_parent_path.as_ptr(),
+                missing_parent_path.len(),
+                first.as_ptr(),
+                first.len(),
+            )
+        };
         assert_eq!(status, NOT_FOUND);
 
         drop(std::fs::remove_dir_all(&dir));

@@ -581,7 +581,8 @@ pub unsafe extern "C" fn sisu_lines_count(bytes: *const u8, len: usize) -> usize
 /// # Safety
 ///
 /// - `bytes` is not null and `len` bytes at it are readable and valid UTF-8.
-/// - `at` and `out_len` are non-null, aligned, and writable for one `usize`.
+/// - `at` and `out_len` are non-null, aligned, writable for one `usize`, and do not overlap
+///   `bytes`.
 /// - `*at` is 0 or a value written by an earlier call to this function for the same buffer.
 #[expect(
     unsafe_code,
@@ -603,11 +604,12 @@ pub unsafe extern "C" fn sisu_line_next(
         unsafe { out_len.write(0) };
         return std::ptr::null();
     };
+    let ptr = raw[start..].as_ptr();
     // SAFETY: the caller promises `at` is non-null, aligned, and writable.
     unsafe { at.write(next_at) };
     // SAFETY: the caller promises `out_len` is non-null, aligned, and writable.
     unsafe { out_len.write(end - start) };
-    raw[start..].as_ptr()
+    ptr
 }
 
 /// Parses one or more ASCII decimal digits into a `u64`, returning `None` on empty input, any
@@ -1168,7 +1170,7 @@ mod tests {
     /// THEN only an optional `-` plus ASCII digits within `[i64::MIN, i64::MAX]` succeeds
     #[test]
     fn parse_i64_should_accept_only_ascii_digits() {
-        let rows: [(&str, Option<i64>); 16] = [
+        let rows: [(&str, Option<i64>); 18] = [
             ("42", Some(42)),
             ("-7", Some(-7)),
             ("-0", Some(0)),
@@ -1177,6 +1179,8 @@ mod tests {
             ("-9223372036854775808", Some(i64::MIN)),
             ("9223372036854775808", None),
             ("-9223372036854775809", None),
+            ("18446744073709551620", None),
+            ("99999999999999999999", None),
             ("", None),
             ("-", None),
             ("+1", None),
@@ -1196,12 +1200,14 @@ mod tests {
     /// THEN only ASCII digits within `[0, u64::MAX]` succeed and signs are rejected
     #[test]
     fn parse_u64_should_accept_only_ascii_digits() {
-        let rows: [(&str, Option<u64>); 14] = [
+        let rows: [(&str, Option<u64>); 16] = [
             ("0", Some(0)),
             ("007", Some(7)),
             ("42", Some(42)),
             ("18446744073709551615", Some(u64::MAX)),
             ("18446744073709551616", None),
+            ("18446744073709551620", None),
+            ("99999999999999999999", None),
             ("-0", None),
             ("-1", None),
             ("", None),
