@@ -954,6 +954,38 @@ mod tests {
     use super::*;
     use crate::lexer::lex;
 
+    #[test]
+    fn fail_and_try_should_be_single_term_only_in_parentheses() {
+        let operand = Box::new(ast::Expr {
+            kind: ExprKind::Name(crate::symbol::Symbol::intern("x")),
+            span: Span::new(6, 7),
+        });
+        for (span, single) in [(Span::new(1, 7), false), (Span::new(0, 8), true)] {
+            let e = ast::Expr {
+                kind: ExprKind::Fail {
+                    keyword: Span::new(1, 5),
+                    operand: operand.clone(),
+                },
+                span,
+            };
+            assert_eq!(single_term(&e), single, "fail {span:?}");
+        }
+        let try_op = Box::new(ast::Expr {
+            kind: ExprKind::Name(crate::symbol::Symbol::intern("x")),
+            span: Span::new(1, 2),
+        });
+        for (span, single) in [(Span::new(1, 3), false), (Span::new(0, 4), true)] {
+            let e = ast::Expr {
+                kind: ExprKind::Try {
+                    operand: try_op.clone(),
+                    question: Span::new(2, 3),
+                },
+                span,
+            };
+            assert_eq!(single_term(&e), single, "try {span:?}");
+        }
+    }
+
     /// Beside other code, a `match` needs its parentheses, and a parenthesized one has them.
     #[test]
     fn a_match_is_one_term_only_in_parentheses() {

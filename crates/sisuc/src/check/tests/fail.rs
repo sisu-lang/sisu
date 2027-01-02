@@ -785,3 +785,388 @@ fn main() {}
     assert!(d.help().is_none(), "{d:?}");
     assert!(d.fixes().is_empty(), "{d:?}");
 }
+
+#[test]
+fn fail_of_never_and_poisoned_operands_should_report_expected_codes() {
+    // GIVEN the standard prelude and a generic error enum
+    with_prelude();
+    let header = "\
+enum W<T>: Error {
+    Empty
+}
+";
+    // WHEN `fail` wraps a `return` operand or a branching `return`
+    // THEN each checks clean without unreachable-branch panics
+    let clean_rows = [
+        (
+            "fail of return",
+            "fn f() -> i64 | string {\n    fail (return Ok(0))\n}\n",
+        ),
+        (
+            "fail of if returning never",
+            "fn f(c: bool) -> i64 | string {\n    fail if c { return Ok(0) } else { return Ok(1) }\n}\n",
+        ),
+    ];
+    for (name, body) in clean_rows {
+        let src = format!("{header}{body}fn main() {{}}\n");
+        let (_, ds) = checked(&src);
+        assert!(ds.is_empty(), "{name}: {ds:?}");
+    }
+
+    // WHEN `fail` runs in a plain function on a `never` operand
+    // THEN it reports E0210 without a type-name help suggestion
+    let never_plain =
+        format!("{header}fn f() -> i64 {{\n    fail (return 0)\n}}\nfn main() {{}}\n");
+    let d = single_code(
+        "fail return in plain fn",
+        &never_plain,
+        Code::CannotFail,
+        "fail",
+    );
+    assert!(d.help().is_none(), "{d:?}");
+
+    // WHEN `fail` runs in a plain function on an open-inference operand
+    // THEN it reports E0210 without a type-name help suggestion
+    let open_plain = format!("{header}fn f() -> i64 {{\n    fail W.Empty\n}}\nfn main() {{}}\n");
+    let (_, ds) = checked(&open_plain);
+    let cannot_fail: Vec<_> = ds.iter().filter(|d| d.code() == Code::CannotFail).collect();
+    assert_eq!(cannot_fail.len(), 1, "{ds:?}");
+    assert!(cannot_fail[0].help().is_none(), "{cannot_fail:?}");
+
+    // WHEN `fail` or `?` receives an already-reported or open-error operand
+    // THEN each reports exactly one diagnostic without cascading
+    let err_rows = [
+        (
+            "fail unknown name",
+            "fn f() -> i64 | string {\n    fail unknown\n}\n",
+            Code::BindingNotFound,
+        ),
+        (
+            "fail if with unknown branch",
+            "fn f(c: bool) -> i64 | string {\n    fail if c { unknown } else { \"a\" }\n}\n",
+            Code::BindingNotFound,
+        ),
+        (
+            "poisoned result try",
+            "fn f() -> i64 | string {\n    let r: i64 | string = unknown\n    r?\n}\n",
+            Code::BindingNotFound,
+        ),
+        (
+            "poisoned optional try",
+            "fn f() -> i64? {\n    let o: i64? = unknown\n    o?\n}\n",
+            Code::BindingNotFound,
+        ),
+        (
+            "open error in plain fn try",
+            "fn f() -> i64 {\n    Ok(1)?\n}\n",
+            Code::CannotFail,
+        ),
+    ];
+    for (name, body, code) in err_rows {
+        let src = format!("{header}{body}fn main() {{}}\n");
+        let (_, ds) = checked(&src);
+        assert_eq!(ds.len(), 1, "{name}: {ds:?}");
+        assert_eq!(ds[0].code(), code, "{name}: {ds:?}");
+    }
+}
+
+#[test]
+fn try_with_mismatched_open_generic_error_should_report_expected_code() {
+    // GIVEN generic error enums with and without a defaultable field
+    with_prelude();
+    let header = "\
+enum W<T>: Error {
+    Empty
+}
+struct WrapErr<T>: Error {
+    v: T
+    fn to_string(self) -> string { \"w\" }
+}
+fn make_w<T>(x: [T]) -> i64 | W<T> {
+    let _ = x
+    Err(W.Empty)
+}
+fn make_int_w<T>(x: T) -> i64 | WrapErr<T> {
+    Err(WrapErr(v: x))
+}
+";
+    // WHEN `make_w([])?` cannot infer `T`
+    // THEN it reports E0050 at `make_w`
+    let open_src =
+        format!("{header}fn f() -> i64 | string {{\n    make_w([])?\n}}\nfn main() {{}}\n");
+    single_code("open generic try", &open_src, Code::CannotInfer, "make_w");
+
+    // WHEN `make_int_w(1)?` defaults `?int` to `i64` before failing conversion to `string`
+    // THEN it reports E0213
+    let defaulted_src =
+        format!("{header}fn f() -> i64 | string {{\n    make_int_w(1)?\n}}\nfn main() {{}}\n");
+    single_code(
+        "defaulted generic try",
+        &defaulted_src,
+        Code::NoConversion,
+        "?",
+    );
+}
+
+#[test]
+fn fail_no_conversion_help_and_targets_should_match_each_error_shape() {
+    // GIVEN user error structs, a move-only error, and generic/labeled target enums
+    with_prelude();
+    let stand_ins = STAND_INS.join("\n");
+    let header = format!(
+        "{stand_ins}
+struct ConfigError: Error {{
+    fn to_string(self) -> string {{ \"cfg\" }}
+}}
+struct MyError: Error {{
+    fn to_string(self) -> string {{ \"my\" }}
+}}
+struct MoveErr: NoCopy, Error {{
+    fn to_string(self) -> string {{ \"move\" }}
+}}
+enum CfgLabeled: Error {{
+    Io(cause: IoError)
+}}
+enum W<T>: Error {{
+    Empty
+}}
+fn make_io() -> IoError {{
+    IoError.NotFound(path: \"a\")
+}}
+"
+    );
+    let rows = [
+        (
+            "call operand to string",
+            "fn f() -> i64 | string {\n    fail MyError()\n}\n",
+            "MyError()",
+            true,
+        ),
+        (
+            "call operand to labeled variant",
+            "fn f() -> i64 | CfgLabeled {\n    fail make_io()\n}\n",
+            "make_io()",
+            true,
+        ),
+        (
+            "generic enum target",
+            "fn f(io: IoError) -> i64 | W<i64> {\n    fail io\n}\n",
+            "io",
+            true,
+        ),
+        (
+            "move-only source has no extend help",
+            "fn f() -> i64 | ConfigError {\n    fail MoveErr()\n}\n",
+            "MoveErr()",
+            false,
+        ),
+        (
+            "struct source gets extend help",
+            "fn f() -> i64 | ConfigError {\n    fail MyError()\n}\n",
+            "MyError()",
+            true,
+        ),
+        (
+            "vowel-initial type param target",
+            "fn f<Abc: Error>(p: string) -> i64 | Abc {\n    let _ = read_file(p)?\n    0\n}\n",
+            "?",
+            true,
+        ),
+    ];
+    for (name, body, under, want_help) in rows {
+        let src = format!("{header}{body}fn main() {{}}\n");
+        let d = single_code(name, &src, Code::NoConversion, under);
+        assert_eq!(d.help().is_some(), want_help, "{name}: {d:?}");
+    }
+}
+
+#[test]
+fn annotated_closure_fail_and_question_should_report_expected_codes() {
+    // GIVEN the standard prelude and `IoError` stand-ins
+    with_prelude();
+    let stand_ins = STAND_INS.join("\n");
+    let header = format!(
+        "{stand_ins}
+struct ConfigError: Error {{
+    fn to_string(self) -> string {{ \"cfg\" }}
+}}
+fn load_str() -> i64 | string {{
+    Ok(1)
+}}
+fn id_fn<T>(f: (T) -> T) -> (T) -> T {{ f }}
+"
+    );
+    // WHEN a closure whose target settles to `unit | string` has a valueless statement tail
+    // THEN it checks clean
+    let settled_tail = format!(
+        "{header}fn main() {{\n    let f = id_fn(x => {{\n        let y: unit | string = x\n        let _ = y\n        if true {{ print(\"hi\") }}\n    }})\n    let _ = f\n}}\n"
+    );
+    let (_, ds) = checked(&settled_tail);
+    assert!(
+        ds.is_empty(),
+        "settled unit | string valueless tail: {ds:?}"
+    );
+
+    // WHEN an annotated closure violates `fail` or `?` rules
+    // THEN each reports its expected code and help presence
+    let err_rows = [
+        (
+            "optional closure with result ?",
+            "fn main() {\n    let f: () -> i64? = () => {\n        let _ = load_str()?\n        None\n    }\n    let _ = f\n}\n",
+            Code::CannotFail,
+            "?",
+            true,
+        ),
+        (
+            "plain closure with non-error fail",
+            "fn main() {\n    let f: () -> i64 = () => { fail 5 }\n    let _ = f\n}\n",
+            Code::CannotFail,
+            "fail",
+            false,
+        ),
+        (
+            "plain closure with result ?",
+            "fn main() {\n    let f: () -> i64 = () => { load_str()? }\n    let _ = f\n}\n",
+            Code::CannotFail,
+            "?",
+            true,
+        ),
+        (
+            "result closure with optional ?",
+            "fn main() {\n    let f: (i64?) -> i64 | string = o => { Ok(o?) }\n    let _ = f\n}\n",
+            Code::QuestionOnOptional,
+            "?",
+            true,
+        ),
+        (
+            "plain closure with optional ?",
+            "fn main() {\n    let f: (i64?) -> i64 = o => { o? }\n    let _ = f\n}\n",
+            Code::QuestionOnOptional,
+            "?",
+            true,
+        ),
+        (
+            "result closure no conversion",
+            "fn main() {\n    let f: (IoError) -> i64 | ConfigError = io => { fail io }\n    let _ = f\n}\n",
+            Code::NoConversion,
+            "io",
+            true,
+        ),
+        (
+            "result closure fail mismatch",
+            "fn main() {\n    let f: () -> i64 | string = () => { fail 5 }\n    let _ = f\n}\n",
+            Code::Mismatch,
+            "5",
+            false,
+        ),
+    ];
+    for (name, body, code, under, want_help) in err_rows {
+        let src = format!("{header}{body}");
+        let d = single_code(name, &src, code, under);
+        assert_eq!(d.help().is_some(), want_help, "{name}: {d:?}");
+    }
+}
+
+#[test]
+fn pass_up_suggestions_and_result_qdot_edges_should_report_expected_codes() {
+    // GIVEN helpers for non-postfix results, optional results, bare methods, and move-only values
+    with_prelude();
+    let header = "\
+struct S { x: i64 }
+extend S {
+    fn m(self) -> i64 | string { Ok(1) }
+}
+struct File: NoCopy { name: string }
+fn make_s() -> S { S(x: 1) }
+fn g() -> i64 | string { Ok(1) }
+fn next_opt_res() -> i64? | string { Ok(None) }
+fn open() -> File | string { Ok(File(name: \"a\")) }
+fn apply_res<E: Error>(f: () -> i64 | E) -> i64 | E { f() }
+";
+    // WHEN a block expression holding a move-only result is tried with `?`
+    // THEN it checks clean
+    let move_branch = format!(
+        "{header}fn f() -> File | string {{\n    ({{ let _ = 0; open() }})?\n}}\nfn main() {{}}\n"
+    );
+    let (_, ds) = checked(&move_branch);
+    assert!(ds.is_empty(), "{ds:?}");
+
+    // WHEN `r?.pop()` runs on an array inside a result
+    // THEN it reports E0021 because `r?` yields a temporary value
+    let pop_src = format!(
+        "{header}fn f(r: [i64] | string) -> i64? | string {{\n    r?.pop()\n}}\nfn main() {{}}\n"
+    );
+    single_code(
+        "result pop temporary",
+        &pop_src,
+        Code::AssignToExpression,
+        "r?",
+    );
+
+    // WHEN pass-up suggestions and result `?.` edges trigger diagnostics
+    // THEN each reports its expected single diagnostic code
+    let err_rows = [
+        (
+            "unannotated closure mismatch",
+            "fn main() {\n    let f = () => {\n        let x: i64 = g()\n        x\n    }\n    let _ = f\n}\n",
+            Code::Mismatch,
+        ),
+        (
+            "open target closure mismatch",
+            "fn main() {\n    let _ = apply_res(() => {\n        let x: i64 = g()\n        x\n    })\n}\n",
+            Code::Mismatch,
+        ),
+        (
+            "open error result mismatch",
+            "fn f() -> i64 | string {\n    let r = Ok(1)\n    let x: i64 = r\n    x\n}\nfn main() {}\n",
+            Code::Mismatch,
+        ),
+        (
+            "non-postfix mismatch pass-up",
+            "fn f(c: bool) -> i64 | string {\n    let x: i64 = if c { g() } else { g() }\n    x\n}\nfn main() {}\n",
+            Code::Mismatch,
+        ),
+        (
+            "non-postfix if-let pass-up",
+            "fn f(c: bool) -> i64 | string {\n    if let x = if c { g() } else { g() } {\n        let _ = x\n    }\n    0\n}\nfn main() {}\n",
+            Code::AlwaysMatches,
+        ),
+        (
+            "while let optional result pass-up",
+            "fn f() -> i64 | string {\n    while let x = next_opt_res() {\n        let _ = x\n    }\n    0\n}\nfn main() {}\n",
+            Code::AlwaysMatches,
+        ),
+        (
+            "let mut else result pass-up",
+            "fn f() -> i64 | string {\n    let mut x = g() else { return Ok(0) }\n    x = Ok(1)\n    x\n}\nfn main() {}\n",
+            Code::AlwaysMatches,
+        ),
+        (
+            "unused bare method result",
+            "fn f() -> i64 | string {\n    make_s().m()\n    0\n}\nfn main() {}\n",
+            Code::UnusedResult,
+        ),
+        (
+            "failed try result field write",
+            "fn f(r: S | string) -> unit {\n    r?.x = 1\n}\nfn main() {}\n",
+            Code::CannotFail,
+        ),
+        (
+            "non-struct result field write",
+            "fn f(r: i64 | string) -> unit | string {\n    r?.x = 1\n}\nfn main() {}\n",
+            Code::NoMember,
+        ),
+    ];
+    for (name, body, code) in err_rows {
+        let src = format!("{header}{body}");
+        let (_, ds) = checked(&src);
+        assert_eq!(ds.len(), 1, "{name}: {ds:?}");
+        assert_eq!(ds[0].code(), code, "{name}: {ds:?}");
+    }
+
+    let failed_pop =
+        format!("{header}fn f(r: [i64] | string) -> i64? {{\n    r?.pop()\n}}\nfn main() {{}}\n");
+    let (_, ds) = checked(&failed_pop);
+    let codes: Vec<_> = ds.iter().map(Diagnostic::code).collect();
+    assert_eq!(codes, vec![Code::CannotFail], "{ds:?}");
+}

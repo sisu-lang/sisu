@@ -94,6 +94,16 @@ mod tests {
 
     use super::{Str, format_failure, read_lines};
 
+    /// GIVEN an empty `lines` slice
+    /// WHEN `format_failure` runs
+    /// THEN it writes nothing and succeeds
+    #[test]
+    fn format_failure_should_write_nothing_for_empty_lines() {
+        let mut out = Vec::new();
+        format_failure(&[], false, &mut out).expect("writes to vec");
+        assert_eq!(out, b"");
+    }
+
     /// GIVEN one error line and no causes
     /// WHEN `format_failure` writes it
     /// THEN the output is `error: <line>\n`

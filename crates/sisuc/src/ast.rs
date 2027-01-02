@@ -1930,6 +1930,20 @@ mod tests {
     }
 
     #[test]
+    fn fail_and_try_should_display_as_s_expressions() {
+        let fail_expr = expr(ExprKind::Fail {
+            keyword: sp(),
+            operand: Box::new(name("x")),
+        });
+        let try_expr = expr(ExprKind::Try {
+            operand: Box::new(name("x")),
+            question: sp(),
+        });
+        assert_eq!(fail_expr.to_string(), "(fail x)");
+        assert_eq!(try_expr.to_string(), "(try x)");
+    }
+
+    #[test]
     fn float_should_display_shortest_f64_text() {
         #[expect(
             clippy::cast_possible_truncation,

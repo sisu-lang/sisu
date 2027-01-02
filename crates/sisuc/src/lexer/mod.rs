@@ -6002,6 +6002,11 @@ mod tests {
     }
 
     #[test]
+    fn fail_token_should_describe_as_fail() {
+        assert_eq!(TokenKind::Fail.describe(), "`fail`");
+    }
+
+    #[test]
     fn bitwise_token_names_should_match_source_text() {
         // GIVEN every bitwise and shift TokenKind variant
         let cases = [

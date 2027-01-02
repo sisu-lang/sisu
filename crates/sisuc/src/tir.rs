@@ -4617,6 +4617,44 @@ mod tests {
     }
 
     #[test]
+    fn main_failed_should_print() {
+        let lines = Box::new(expr(ExprKind::Local(LocalId(0)), Type::array(Type::STRING)));
+        let left_out = Box::new(expr(ExprKind::Bool(false), Type::BOOL));
+        let call = expr(ExprKind::MainFailed { lines, left_out }, Type::UNIT);
+        let program = Program {
+            enums: vec![],
+            functions: vec![Function {
+                span: Span::new(0, 0),
+                name: "f".into(),
+                owner: None,
+                conformance: None,
+                method: None,
+                type_params: Vec::new(),
+                owner_params: 0,
+                prelude: false,
+                inlining: Inlining::Default,
+                test: None,
+                cover_entry: None,
+                cover_header: None,
+                cover_body: None,
+                params: vec![LocalId(0)],
+                ret: Type::UNIT,
+                locals: vec![param("lines", Type::array(Type::STRING))],
+                needs_move_check: false,
+                move_params: Vec::new(),
+                env: Vec::new(),
+                is_closure: false,
+                body: block(vec![Stmt::Expr(call)]),
+            }],
+            ..Program::default()
+        };
+        assert_eq!(
+            program.to_string(),
+            "(fn f ((lines#0 [string])) unit (block (main_failed lines#0 false)))"
+        );
+    }
+
+    #[test]
     fn words_should_print() {
         // fn f(s: string) { s.words() }
         let s = Box::new(expr(ExprKind::Local(LocalId(0)), Type::STRING));
