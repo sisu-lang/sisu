@@ -202,3 +202,69 @@ fn reports_at_should_match_the_start_of_a_primary_or_a_secondary_span() {
     assert!(!support::reports_at(json, 7, 8));
     assert!(!support::reports_at(json, 9, 7));
 }
+
+/// GIVEN a run directory with `a.sisu`, `a.out`, `a.files/in.txt`, and `a.expect/out.txt`
+/// WHEN `support::orphans` lists the directory with `RUN_EXPECTATIONS`
+/// THEN it returns no messages
+#[test]
+fn orphans_should_allow_paired_files_and_expect_directories_in_run_mode() {
+    let dir = support::fixture(
+        "paired_case_directories_allowed",
+        &[
+            ("a.sisu", "fn main() {}\n"),
+            ("a.out", ""),
+            ("a.files/in.txt", "hello\n"),
+            ("a.files/d/keep.txt", "nested\n"),
+            ("a.expect/out.txt", "hello\n"),
+        ],
+    );
+    let messages = support::orphans(&dir, &support::RUN_EXPECTATIONS);
+    assert!(messages.is_empty(), "{messages:?}");
+}
+
+/// GIVEN unpaired `ghost.files/` and `ghost.expect/`, a plain subdirectory `sub/`, a regular
+/// file `a.files`, a hidden `.a.files/` directory, and `.files/`/`.expect/` in a non-run mode
+/// WHEN `support::orphans` lists each directory
+/// THEN every stray entry is reported
+#[test]
+fn orphans_should_reject_unpaired_and_misplaced_case_directories() {
+    let dir = support::fixture(
+        "unpaired_case_directories_rejected",
+        &[
+            ("a.sisu", "fn main() {}\n"),
+            ("a.out", ""),
+            ("ghost.files/in.txt", ""),
+            ("ghost.expect/out.txt", ""),
+            (".a.files/hidden.txt", ""),
+            ("sub/b.sisu", "fn main() {}\n"),
+        ],
+    );
+    let messages = support::orphans(&dir, &support::RUN_EXPECTATIONS);
+    assert_eq!(messages.len(), 4, "{messages:?}");
+    assert!(messages[0].contains(".a.files"), "{messages:?}");
+    assert!(messages[1].contains("ghost.expect"), "{messages:?}");
+    assert!(messages[2].contains("ghost.files"), "{messages:?}");
+    assert!(messages[3].contains("sub is a directory"), "{messages:?}");
+
+    let file_dir = support::fixture(
+        "regular_files_entry_rejected",
+        &[("a.sisu", "fn main() {}\n"), ("a.out", ""), ("a.files", "")],
+    );
+    let messages = support::orphans(&file_dir, &support::RUN_EXPECTATIONS);
+    assert_eq!(messages.len(), 1, "{messages:?}");
+    assert!(messages[0].contains("a.files"), "{messages:?}");
+
+    let non_run_dir = support::fixture(
+        "non_run_case_directories_rejected",
+        &[
+            ("a.sisu", "fn main() {}\n"),
+            ("a.err", ""),
+            ("a.files/in.txt", ""),
+            ("a.expect/out.txt", ""),
+        ],
+    );
+    let messages = support::orphans(&non_run_dir, &["err", "json"]);
+    assert_eq!(messages.len(), 2, "{messages:?}");
+    assert!(messages[0].contains("a.expect"), "{messages:?}");
+    assert!(messages[1].contains("a.files"), "{messages:?}");
+}

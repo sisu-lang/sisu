@@ -5976,3 +5976,179 @@ int main(void) {
         String::from_utf8_lossy(&vg_out.stderr)
     );
 }
+
+/// GIVEN a run case with `a.files/` and `a.expect/`
+/// WHEN `support::run` checks matching files, a one-byte UTF-8 difference, a one-byte binary
+/// difference, and a missing expected file
+/// THEN matching files pass, and each mismatch or missing file panics and names its path
+#[test]
+fn expected_file_should_fail_on_one_byte_of_difference() {
+    let dir = fixture(
+        "expected_file_matches",
+        &[
+            ("a.sisu", "fn main() {\n    print(1)\n}\n"),
+            ("a.out", "1\n"),
+            ("a.files/out.txt", "hello\n"),
+            ("a.files/d/keep.txt", "nested\n"),
+            ("a.expect/out.txt", "hello\n"),
+            ("a.expect/d/keep.txt", "nested\n"),
+        ],
+    );
+    support::run(&dir.join("a.sisu"), false);
+
+    let diff_dir = fixture(
+        "expected_file_one_byte_diff",
+        &[
+            ("a.sisu", "fn main() {\n    print(1)\n}\n"),
+            ("a.out", "1\n"),
+            ("a.files/out.txt", "hello\n"),
+            ("a.expect/out.txt", "hellp\n"),
+        ],
+    );
+    let message = panic_message(|| support::run(&diff_dir.join("a.sisu"), false));
+    assert!(message.contains("out.txt"), "{message}");
+    assert!(message.contains("offset 4"), "{message}");
+
+    let bin_dir = fixture(
+        "expected_file_binary_diff",
+        &[
+            ("a.sisu", "fn main() {\n    print(1)\n}\n"),
+            ("a.out", "1\n"),
+        ],
+    );
+    fs::create_dir_all(bin_dir.join("a.files/d")).expect("creates files subdir");
+    fs::create_dir_all(bin_dir.join("a.expect/d")).expect("creates expect subdir");
+    fs::write(bin_dir.join("a.files/d/raw.bin"), [0xff, 0x00, 0xfe]).expect("writes actual");
+    fs::write(bin_dir.join("a.expect/d/raw.bin"), [0xff, 0x01, 0xfe]).expect("writes expected");
+    let message = panic_message(|| support::run(&bin_dir.join("a.sisu"), false));
+    assert!(message.contains("d/raw.bin"), "{message}");
+    assert!(message.contains("offset 1"), "{message}");
+
+    let missing_dir = fixture(
+        "expected_file_missing",
+        &[
+            ("a.sisu", "fn main() {\n    print(1)\n}\n"),
+            ("a.out", "1\n"),
+            ("a.expect/missing.txt", "data\n"),
+        ],
+    );
+    let message = panic_message(|| support::run(&missing_dir.join("a.sisu"), false));
+    assert!(message.contains("missing.txt"), "{message}");
+}
+
+/// GIVEN a run case with `// absent:` markers
+/// WHEN `support::run` checks a missing file, a present file, and multiple markers
+/// THEN missing files pass, and an existing file panics and names its path
+#[test]
+fn absent_marker_should_fail_when_the_file_exists() {
+    let absent_dir = fixture(
+        "absent_marker_missing",
+        &[
+            (
+                "a.sisu",
+                "// absent: missing.txt\nfn main() {\n    print(1)\n}\n",
+            ),
+            ("a.out", "1\n"),
+        ],
+    );
+    support::run(&absent_dir.join("a.sisu"), false);
+
+    let present_dir = fixture(
+        "absent_marker_present",
+        &[
+            (
+                "a.sisu",
+                "// absent: missing.txt\n// absent: present.txt\nfn main() {\n    print(1)\n}\n",
+            ),
+            ("a.out", "1\n"),
+            ("a.files/present.txt", "exists\n"),
+        ],
+    );
+    let message = panic_message(|| support::run(&present_dir.join("a.sisu"), false));
+    assert!(message.contains("present.txt"), "{message}");
+}
+
+/// GIVEN a run case with `a.files/data.txt`, `a.files/d/keep.txt`, matching `a.expect/`, and
+/// `// absent: extra.txt`
+/// WHEN `support::run` and `support::memory_with` run the case more than once
+/// THEN each build runs in its own fresh scratch directory copied from `a.files/`, and the
+/// source directory stays unchanged
+#[test]
+fn each_run_should_start_from_a_fresh_copy() {
+    let dir = fixture(
+        "fresh_copy_per_run",
+        &[
+            (
+                "a.sisu",
+                "// absent: extra.txt\nfn main() {\n    print(1)\n}\n",
+            ),
+            ("a.out", "1\n"),
+            ("a.files/data.txt", "clean\n"),
+            ("a.files/d/keep.txt", "nested\n"),
+            ("a.expect/data.txt", "clean\n"),
+            ("a.expect/d/keep.txt", "nested\n"),
+        ],
+    );
+    let source = dir.join("a.sisu");
+    support::run(&source, false);
+
+    let case_scratch = support::case_path(&source).join("scratch");
+    let o0_scratch = case_scratch.join("O0");
+    let o2_scratch = case_scratch.join("O2-mimalloc");
+    assert_eq!(
+        fs::read_to_string(o0_scratch.join("data.txt")).expect("reads O0 copy"),
+        "clean\n"
+    );
+    assert_eq!(
+        fs::read_to_string(o2_scratch.join("d/keep.txt")).expect("reads O2 nested copy"),
+        "nested\n"
+    );
+    fs::write(o0_scratch.join("data.txt"), "dirty\n").expect("dirties O0 copy");
+    fs::write(o0_scratch.join("extra.txt"), "leftover\n").expect("adds O0 leftover");
+    fs::write(o2_scratch.join("data.txt"), "dirty\n").expect("dirties O2 copy");
+    fs::write(o2_scratch.join("extra.txt"), "leftover\n").expect("adds O2 leftover");
+
+    support::run(&source, false);
+    assert_eq!(
+        fs::read_to_string(dir.join("a.files/data.txt")).expect("reads source file"),
+        "clean\n"
+    );
+
+    if cfg!(target_os = "linux") {
+        let log = dir.join("pwd.log");
+        let stub = valgrind_stub(
+            &dir,
+            &format!(
+                "pwd >> '{}'\n\
+                 test -f data.txt || exit 2\n\
+                 test \"$(cat data.txt)\" = clean || exit 3\n\
+                 test \"$(cat d/keep.txt)\" = nested || exit 4\n\
+                 test ! -e extra.txt || exit 5\n\
+                 echo dirty >> data.txt\n\
+                 echo leftover > extra.txt\n\
+                 shift 3\n\
+                 exec \"$@\"",
+                log.display()
+            ),
+        );
+        // Second invocation must fail under `// absent: extra.txt` because the stub writes
+        // `extra.txt` and dirties `data.txt`, proving `memory_with` checks the scratch dir.
+        let message = panic_message(|| support::memory_with(&source, &stub));
+        assert!(
+            message.contains("data.txt") || message.contains("extra.txt"),
+            "{message}"
+        );
+        let logged = fs::read_to_string(&log).expect("reads pwd log");
+        let mem_root = support::memory_path(&source);
+        assert!(
+            logged.trim().starts_with(&*mem_root.to_string_lossy()),
+            "stub ran in `{}` instead of under `{}`",
+            logged.trim(),
+            mem_root.display()
+        );
+        assert_eq!(
+            fs::read_to_string(dir.join("a.files/data.txt")).expect("reads source file"),
+            "clean\n"
+        );
+    }
+}
