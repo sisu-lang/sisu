@@ -32,7 +32,7 @@ fn explanation_orphans(dir: &Path) -> Vec<String> {
     paths
         .iter()
         .filter_map(|path| {
-            support::stray_message(path).or_else(|| {
+            support::stray_message(path, false).or_else(|| {
                 let code = path
                     .file_stem()
                     .and_then(OsStr::to_str)

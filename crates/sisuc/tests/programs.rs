@@ -6092,7 +6092,7 @@ fn each_run_should_start_from_a_fresh_copy() {
     let source = dir.join("a.sisu");
     support::run(&source, false);
 
-    let case_scratch = support::case_path(&source).join("scratch");
+    let case_scratch = support::run_scratch_path(&source);
     let o0_scratch = case_scratch.join("O0");
     let o2_scratch = case_scratch.join("O2-mimalloc");
     assert_eq!(
@@ -6139,7 +6139,7 @@ fn each_run_should_start_from_a_fresh_copy() {
             "{message}"
         );
         let logged = fs::read_to_string(&log).expect("reads pwd log");
-        let mem_root = support::memory_path(&source);
+        let mem_root = support::memory_scratch_path(&source);
         assert!(
             logged.trim().starts_with(&*mem_root.to_string_lossy()),
             "stub ran in `{}` instead of under `{}`",
