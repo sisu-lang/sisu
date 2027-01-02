@@ -1936,3 +1936,388 @@ fn mut_call_should_certify_borrowed_counted_nocopy_prelude_temps() {
         }
     }
 }
+
+/// Checks every `SetOut` in `f` hands back its own `mut` parameter local directly.
+/// Also checks no `Copy` copies a `mut` parameter whole and every `End` precedes `SetOut`
+/// in returning blocks.
+fn assert_clean_mut_param_set_outs(row: &str, f: &Function) {
+    let mut set_outs = 0;
+    for (b, block) in f.blocks.iter().enumerate() {
+        for stmt in &block.stmts {
+            match stmt {
+                Statement::Assign {
+                    dest,
+                    value: Rvalue::SetOut { index, value },
+                } => {
+                    set_outs += 1;
+                    assert!(
+                        dest.is_none(),
+                        "row `{row}` bb{b} should have no destination on `SetOut`: {f:?}"
+                    );
+                    assert_eq!(
+                        f.muts.get(*index),
+                        Some(&true),
+                        "row `{row}` bb{b} should target a `mut` parameter: {f:?}"
+                    );
+                    let hands_back_own = matches!(value, Operand::Move(local) if local.0 == *index)
+                        || matches!(
+                            value,
+                            Operand::Read(place)
+                                if place.local.0 == *index && place.projections.is_empty()
+                        );
+                    assert!(
+                        hands_back_own,
+                        "row `{row}` bb{b} `SetOut` {index} should hand back its own local, got {value:?}:\n{f:?}"
+                    );
+                }
+                Statement::Assign {
+                    value: Rvalue::Copy(place),
+                    ..
+                } => {
+                    assert!(
+                        !(f.muts.get(place.local.0) == Some(&true) && place.projections.is_empty()),
+                        "row `{row}` bb{b} should not copy `mut` parameter {:?} whole:\n{f:?}",
+                        place.local,
+                    );
+                }
+                _ => {}
+            }
+        }
+        if matches!(block.term, Terminator::Return(_)) {
+            let last_end = block
+                .stmts
+                .iter()
+                .rposition(|stmt| matches!(stmt, Statement::End(_)));
+            let first_set_out = block.stmts.iter().position(|stmt| {
+                matches!(
+                    stmt,
+                    Statement::Assign {
+                        value: Rvalue::SetOut { .. },
+                        ..
+                    }
+                )
+            });
+            if let (Some(last_end), Some(first_set_out)) = (last_end, first_set_out) {
+                assert!(
+                    last_end < first_set_out,
+                    "row `{row}` bb{b} should emit every `End` before `SetOut` (last_end={last_end}, first_set_out={first_set_out}):\n{f:?}"
+                );
+            }
+        }
+    }
+    assert!(
+        set_outs > 0,
+        "row `{row}` should contain at least one `SetOut`:\n{f:?}"
+    );
+}
+
+#[test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "table of twelve early-return borrow shapes"
+)]
+fn early_return_under_borrowed_mut_param_should_end_borrows_before_set_out() {
+    let rows = [
+        (
+            "let_else_enum",
+            "struct Handle: NoCopy { s: string }\n\
+             enum Opt { Full(Handle, string); Empty }\n\
+             struct Pair { opt: Opt; n: i64 }\n\
+             fn run(mut p: Pair, early: bool) -> string {\n\
+                 let Opt.Full(h, t) = p.opt else {\n\
+                     p.n = 2\n\
+                     return \"empty\"\n\
+                 }\n\
+                 print(h.s)\n\
+                 if early { return t }\n\
+                 t\n\
+             }\n\
+             fn main() {\n\
+                 let mut empty = Pair(opt: Opt.Empty, n: 0)\n\
+                 print(run(mut empty, false))\n\
+                 print(empty.n)\n\
+                 let mut p = Pair(opt: Opt.Full(Handle(s: \"a\"), \"t\"), n: 1)\n\
+                 print(run(mut p, true))\n\
+             }",
+        ),
+        (
+            "match_arm",
+            "struct Handle: NoCopy { s: string }\n\
+             enum Opt { Full(Handle, string); Empty }\n\
+             struct Pair { opt: Opt; n: i64 }\n\
+             fn run(mut p: Pair, early: bool) -> string {\n\
+                 match p.opt {\n\
+                     Opt.Full(h, t) => {\n\
+                         print(h.s)\n\
+                         if early { return t }\n\
+                         t\n\
+                     }\n\
+                     Opt.Empty => {\n\
+                         p.n = 2\n\
+                         \"empty\"\n\
+                     }\n\
+                 }\n\
+             }\n\
+             fn main() {\n\
+                 let mut p = Pair(opt: Opt.Full(Handle(s: \"a\"), \"t\"), n: 1)\n\
+                 print(run(mut p, true))\n\
+             }",
+        ),
+        (
+            "if_let",
+            "struct Handle: NoCopy { s: string }\n\
+             struct BoxOpt { h: Handle?; n: i64 }\n\
+             fn run(mut p: BoxOpt, early: bool) -> string {\n\
+                 if let h = p.h {\n\
+                     if early { return h.s }\n\
+                     h.s\n\
+                 } else {\n\
+                     p.n = 2\n\
+                     \"empty\"\n\
+                 }\n\
+             }\n\
+             fn main() {\n\
+                 let mut p = BoxOpt(h: Some(Handle(s: \"a\")), n: 1)\n\
+                 print(run(mut p, true))\n\
+             }",
+        ),
+        (
+            "if_let_chain_some",
+            "struct Handle: NoCopy { s: string }\n\
+             struct TwoOpt { a: Handle?; b: Handle? }\n\
+             fn run(mut p: TwoOpt, early: bool) -> string {\n\
+                 if let x = p.a && let y = p.b {\n\
+                     if early { return \"{x.s}:{y.s}\" }\n\
+                     \"{x.s}:{y.s}\"\n\
+                 } else {\n\
+                     \"empty\"\n\
+                 }\n\
+             }\n\
+             fn main() {\n\
+                 let mut p = TwoOpt(a: Some(Handle(s: \"a\")), b: Some(Handle(s: \"b\")))\n\
+                 print(run(mut p, true))\n\
+             }",
+        ),
+        (
+            "if_let_chain_pattern",
+            "struct Handle: NoCopy { s: string }\n\
+             enum Opt { Full(Handle, string); Empty }\n\
+             struct MixOpt { a: Opt; b: Handle? }\n\
+             fn run(mut p: MixOpt, early: bool) -> string {\n\
+                 if let Opt.Full(h, t) = p.a && let y = p.b {\n\
+                     if early { return \"{h.s}:{t}:{y.s}\" }\n\
+                     \"{h.s}:{t}:{y.s}\"\n\
+                 } else {\n\
+                     \"empty\"\n\
+                 }\n\
+             }\n\
+             fn main() {\n\
+                 let mut p = MixOpt(a: Opt.Full(Handle(s: \"a\"), \"t\"), b: Some(Handle(s: \"b\")))\n\
+                 print(run(mut p, true))\n\
+             }",
+        ),
+        (
+            "for_loop",
+            "struct Handle: NoCopy { s: string }\n\
+             struct Bag { items: [Handle]; n: i64 }\n\
+             fn run(mut p: Bag) -> string {\n\
+                 for h in p.items {\n\
+                     return h.s\n\
+                 }\n\
+                 p.n = 2\n\
+                 \"empty\"\n\
+             }\n\
+             fn main() {\n\
+                 let mut p = Bag(items: [Handle(s: \"a\")], n: 0)\n\
+                 print(run(mut p))\n\
+             }",
+        ),
+        (
+            "let_else_some_else_return",
+            "struct Handle: NoCopy { s: string }\n\
+             struct BoxOpt { opt: Handle?; n: i64 }\n\
+             fn run(mut p: BoxOpt) -> string {\n\
+                 let h = p.opt else {\n\
+                     p.n = 2\n\
+                     return \"empty\"\n\
+                 }\n\
+                 h.s\n\
+             }\n\
+             fn main() {\n\
+                 let mut p = BoxOpt(opt: None, n: 0)\n\
+                 print(run(mut p))\n\
+                 print(p.n)\n\
+             }",
+        ),
+        (
+            "let_else_some_else_write_opt",
+            "struct Handle: NoCopy { s: string }\n\
+             struct BoxOpt { opt: Handle? }\n\
+             fn run(mut p: BoxOpt) -> string {\n\
+                 let h = p.opt else {\n\
+                     p.opt = Some(Handle(s: \"x\"))\n\
+                     return \"empty\"\n\
+                 }\n\
+                 h.s\n\
+             }\n\
+             fn main() {\n\
+                 let mut p = BoxOpt(opt: None)\n\
+                 print(run(mut p))\n\
+                 if let h = p.opt { print(h.s) }\n\
+             }",
+        ),
+        (
+            "call_arg_under_if_let",
+            "struct Handle: NoCopy { s: string }\n\
+             struct BoxOpt { opt: Handle?; n: i64 }\n\
+             fn id(s: string) -> string { s }\n\
+             fn run(mut p: BoxOpt, early: bool) -> string {\n\
+                 if let h = p.opt {\n\
+                     id(if early { return h.s } else { h.s })\n\
+                 } else {\n\
+                     p.n = 2\n\
+                     \"empty\"\n\
+                 }\n\
+             }\n\
+             fn main() {\n\
+                 let mut p = BoxOpt(opt: Some(Handle(s: \"a\")), n: 0)\n\
+                 print(run(mut p, true))\n\
+             }",
+        ),
+        (
+            "with_non_mut_nocopy_param",
+            "struct Handle: NoCopy { s: string }\n\
+             enum Opt { Full(Handle, string); Empty }\n\
+             struct Pair { opt: Opt; n: i64 }\n\
+             fn run(mut p: Pair, extra: Handle, early: bool) -> string {\n\
+                 let Opt.Full(h, t) = p.opt else {\n\
+                     p.n = 2\n\
+                     return extra.s\n\
+                 }\n\
+                 if early { return \"{h.s}:{extra.s}\" }\n\
+                 \"{t}:{extra.s}\"\n\
+             }\n\
+             fn main() {\n\
+                 let mut p = Pair(opt: Opt.Full(Handle(s: \"a\"), \"t\"), n: 0)\n\
+                 print(run(mut p, Handle(s: \"b\"), true))\n\
+             }",
+        ),
+        (
+            "two_mut_params_nested",
+            "struct Handle: NoCopy { s: string }\n\
+             enum Opt { Full(Handle, string); Empty }\n\
+             struct Pair { opt: Opt; n: i64 }\n\
+             fn run(mut a: Pair, mut b: Pair, early: bool) -> string {\n\
+                 let Opt.Full(ha, ta) = a.opt else {\n\
+                     a.n = 10\n\
+                     return \"a-empty\"\n\
+                 }\n\
+                 let Opt.Full(hb, tb) = b.opt else {\n\
+                     b.n = 20\n\
+                     return \"{ha.s}:b-empty\"\n\
+                 }\n\
+                 if early { return \"{ha.s}:{hb.s}\" }\n\
+                 \"{ta}:{tb}\"\n\
+             }\n\
+             fn main() {\n\
+                 let mut a = Pair(opt: Opt.Full(Handle(s: \"A\"), \"ta\"), n: 10)\n\
+                 let mut b = Pair(opt: Opt.Full(Handle(s: \"B\"), \"tb\"), n: 20)\n\
+                 print(run(mut a, mut b, true))\n\
+             }",
+        ),
+        (
+            "guard_inside_outer_let_else",
+            "struct Handle: NoCopy { s: string }\n\
+             enum Opt { Full(Handle, string); Empty }\n\
+             struct Pair { opt: Opt; other: Opt; n: i64 }\n\
+             fn run(mut p: Pair, early: bool) -> string {\n\
+                 let Opt.Full(h, t) = p.opt else {\n\
+                     p.n = 2\n\
+                     return \"empty\"\n\
+                 }\n\
+                 match p.other {\n\
+                     Opt.Full(g, u) if { if early { return \"{h.s}:{g.s}\" }; u.len() > 0 } => \"{t}:{u}\"\n\
+                     _ => t\n\
+                 }\n\
+             }\n\
+             fn main() {\n\
+                 let mut p = Pair(opt: Opt.Full(Handle(s: \"a\"), \"t\"), other: Opt.Full(Handle(s: \"g\"), \"u\"), n: 1)\n\
+                 print(run(mut p, true))\n\
+             }",
+        ),
+    ];
+    for (row, src) in rows {
+        let f = built_function(src, "run");
+        assert_clean_mut_param_set_outs(row, &f);
+    }
+}
+
+#[test]
+fn early_return_under_borrowed_mut_param_controls_should_keep_set_out() {
+    let rows = [
+        (
+            "normal fallthrough under let else, unchanged",
+            "struct Handle: NoCopy { s: string }\n\
+             enum Opt { Full(Handle, string); Empty }\n\
+             struct Pair { opt: Opt; n: i64 }\n\
+             fn run(mut p: Pair) -> string {\n\
+                 let Opt.Full(h, t) = p.opt else {\n\
+                     p.n = 2\n\
+                     return \"empty\"\n\
+                 }\n\
+                 print(h.s)\n\
+                 t\n\
+             }\n\
+             fn main() {\n\
+                 let mut p = Pair(opt: Opt.Full(Handle(s: \"a\"), \"t\"), n: 1)\n\
+                 print(run(mut p))\n\
+             }",
+        ),
+        (
+            "standalone match guard early return, unchanged",
+            "struct Handle: NoCopy { s: string }\n\
+             enum Opt { Full(Handle, string); Empty }\n\
+             struct Pair { opt: Opt; n: i64 }\n\
+             fn run(mut p: Pair, early: bool) -> string {\n\
+                 match p.opt {\n\
+                     Opt.Full(h, t) if { if early { return t }; h.s.len() > 0 } => h.s\n\
+                     _ => {\n\
+                         p.n = 2\n\
+                         \"empty\"\n\
+                     }\n\
+                 }\n\
+             }\n\
+             fn main() {\n\
+                 let mut p = Pair(opt: Opt.Full(Handle(s: \"a\"), \"t\"), n: 1)\n\
+                 print(run(mut p, true))\n\
+             }",
+        ),
+        (
+            "copyable mut param early return under match and for, unchanged",
+            "enum Opt { Full(string, string); Empty }\n\
+             struct Pair { opt: Opt; items: [string]; n: i64 }\n\
+             fn run(mut p: Pair, early: bool) -> string {\n\
+                 match p.opt {\n\
+                     Opt.Full(a, t) => {\n\
+                         print(a)\n\
+                         if early { return t }\n\
+                         for x in p.items { return x }\n\
+                         t\n\
+                     }\n\
+                     Opt.Empty => {\n\
+                         p.n = 2\n\
+                         \"empty\"\n\
+                     }\n\
+                 }\n\
+             }\n\
+             fn main() {\n\
+                 let mut p = Pair(opt: Opt.Full(\"a\", \"t\"), items: [\"x\"], n: 2)\n\
+                 print(run(mut p, true))\n\
+             }",
+        ),
+    ];
+    for (row, src) in rows {
+        let f = built_function(src, "run");
+        assert_clean_mut_param_set_outs(row, &f);
+    }
+}

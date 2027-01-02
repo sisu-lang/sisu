@@ -96,6 +96,15 @@ pub(super) fn built(src: &str) -> String {
     print(&build(&program), &program)
 }
 
+/// The mir of `src` as `build` gives it, and its function `name`.
+pub(super) fn built_function(src: &str, name: &str) -> Function {
+    build(&checked(src))
+        .functions
+        .into_iter()
+        .find(|f| f.name == name)
+        .unwrap_or_else(|| panic!("no function {name}"))
+}
+
 /// The printed function `name`, from its `fn` line through its closing `}`, with every
 /// temporary written `_`.
 pub(super) fn function(printed: &str, name: &str) -> String {
