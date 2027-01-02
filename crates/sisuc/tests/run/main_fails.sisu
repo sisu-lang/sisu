@@ -1,0 +1,20 @@
+// GIVEN a `main` that prints `a` and fails with an error whose `to_string` prints `b`
+// WHEN the program runs
+// THEN stdout holds `a` and `b`, stderr holds `error: built at 3`, and it exits 1
+// exit: 1
+struct MyErr: Error {
+    n: i64
+
+    fn to_string(self) -> string {
+        print("b")
+        "built at {self.n}"
+    }
+}
+
+fn main(args: [string]) -> unit | MyErr {
+    let seed = read_line() ?? "go"
+    print("a")
+    if seed != "ok" {
+        fail MyErr(n: args.len() + 3)
+    }
+}

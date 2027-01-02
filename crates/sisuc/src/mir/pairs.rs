@@ -370,6 +370,7 @@ fn borrowed(stmt: Statement) -> Statement {
                 | Rvalue::Concat { .. }
                 | Rvalue::Interpolate { .. }
                 | Rvalue::ReadLine
+                | Rvalue::MainFailed { .. }
                 | Rvalue::Out { .. }
                 | Rvalue::SetOut { .. }
                 | Rvalue::Chars(_)

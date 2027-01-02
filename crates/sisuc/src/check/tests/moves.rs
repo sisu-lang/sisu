@@ -3075,6 +3075,7 @@ fn every_multi_operand_read_expr_kind_should_be_classified_for_held_overlap() {
             | ExprKind::Dbg { .. }
             | ExprKind::Panic(_)
             | ExprKind::ReadLine
+            | ExprKind::MainFailed { .. }
             | ExprKind::TypeName(_)
             | ExprKind::Len(_)
             | ExprKind::Chars(_)

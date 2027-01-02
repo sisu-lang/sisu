@@ -160,7 +160,7 @@ fn main() {
 
 **The `else` block**
 
-- The block must not finish. It ends, for example, in `return`, `break`, `continue`, a call of `panic`, `todo`, or an `if` or a `match` whose branches do not finish. Any expression that does not finish is enough ([Reachability](#reachability)).
+- The block must not finish. It ends, for example, in `fail`, `return`, `break`, `continue`, a call of `panic`, `todo`, or an `if` or a `match` whose branches do not finish. Any expression that does not finish is enough ([Reachability](#reachability)).
 - A block that can reach its end is an error. [E0172](../diagnostics/E0172.md)
 - A `break` or a `continue` in the `else` block acts on the loops around the statement, with their loop labels ([break and continue](#break-and-continue), [Loop labels](#loop-labels)).
 
@@ -729,7 +729,7 @@ fn main() {
 
 Some statements never finish, so the code after them cannot run. A statement never finishes when its type is `never`, and [Types](types.md#never) lists these expressions. These are the statements of the type `never`:
 
-- `return`, `break` and `continue`
+- `fail`, `return`, `break` and `continue`
 - an expression of the type `never`, such as a call of `panic` or `todo` ([Functions](functions.md#panic)), or a `loop` that no `break` ends
 - a `while` whose condition is the literal `true`, with no `break` that ends it
 

@@ -1,0 +1,12 @@
+error[E0216]: `fail` cannot turn `MyError` into `string`
+  --> E0216-string.sisu:11:10
+   |
+10 | fn f(m: MyError) -> i64 | string {
+   |                     ------------ `f` returns `i64 | string`
+11 |     fail m
+   |          ^ this is `MyError`
+   |
+   = help: `fail m.to_string()`
+
+sisu: 1 error
+sisu: for more on a code, run `sisu explain <code>`: E0216

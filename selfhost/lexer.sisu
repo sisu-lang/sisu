@@ -35,6 +35,7 @@ enum Kind {
     Loop
     In
     Return
+    Fail
     Break
     Continue
     Struct
@@ -233,6 +234,7 @@ fn keyword(word: string) -> Kind {
         "loop" => .Loop
         "in" => .In
         "return" => .Return
+        "fail" => .Fail
         "break" => .Break
         "continue" => .Continue
         "struct" => .Struct
@@ -336,8 +338,9 @@ fn symbol(c: char, mut text: Text) -> Kind? {
         ']' => .RBracket
         ';' => .Semicolon
         '@' => .At
-        '?' => if eat(mut text, '.') {
-            .QuestionDot
+        '?' => if text.peek(0) == '.' && text.peek(1) != '.' {
+            let _ = text.next()
+            Kind.QuestionDot
         } else if eat(mut text, '?') {
             .QuestionQuestion
         } else {
@@ -547,7 +550,7 @@ fn opens_list(prev: Kind, tokens: i64) -> bool {
 // Whether a token of this kind is an identifier, keyword or reserved word.
 fn is_word(kind: Kind) -> bool {
     kind is Ident | Underscore | Fn | Let | Mut | Var | Reserved | Todo | If | Else | While | For |
-        Loop | In | Return | Break | Continue | Struct | Const | Enum | Interface |
+        Loop | In | Return | Fail | Break | Continue | Struct | Const | Enum | Interface |
         Extend | Type | Match | Is | NoneKw | SelfKw | SelfType | True | False
 }
 

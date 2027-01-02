@@ -5417,6 +5417,7 @@ impl Checker<'_> {
             | tir::ExprKind::Print { .. }
             | tir::ExprKind::Panic(_)
             | tir::ExprKind::ReadLine
+            | tir::ExprKind::MainFailed { .. }
             | tir::ExprKind::TypeName(_)
             | tir::ExprKind::Index { .. }
             | tir::ExprKind::Slice { .. }
@@ -5703,6 +5704,8 @@ impl Checker<'_> {
             }
             | K::Loop { .. }
             | K::Return { .. }
+            | K::Fail { .. }
+            | K::Try { .. }
             | K::Break { .. }
             | K::Continue { .. }
             | K::Todo { .. }
@@ -5997,6 +6000,8 @@ impl Checker<'_> {
                 }
                 | K::Byte(_)
                 | K::ByteStr(_)
+                | K::Fail { .. }
+                | K::Try { .. }
                 | K::Closure(_)
                 | K::DotVariant { .. } => false,
             }
@@ -6170,6 +6175,8 @@ impl Checker<'_> {
             }
             | K::Loop { .. }
             | K::Return { .. }
+            | K::Fail { .. }
+            | K::Try { .. }
             | K::Break { .. }
             | K::Continue { .. }
             | K::Todo { .. }
@@ -6270,6 +6277,7 @@ impl Checker<'_> {
             raw_ty,
             open_at: None,
             operand: scrutinee.span,
+            operand_postfix: super::expr::postfix(scrutinee),
         }
     }
 
@@ -6572,7 +6580,7 @@ impl Checker<'_> {
             | K::Todo { .. }
             | K::Byte(_)
             | K::ByteStr(_) => Some(Expectation::Member),
-            K::Closure(_) | K::DotVariant { .. } => None,
+            K::Closure(_) | K::Fail { .. } | K::Try { .. } | K::DotVariant { .. } => None,
         })
     }
 
@@ -6662,6 +6670,7 @@ impl Checker<'_> {
             | tir::ExprKind::Print { .. }
             | tir::ExprKind::Panic(_)
             | tir::ExprKind::ReadLine
+            | tir::ExprKind::MainFailed { .. }
             | tir::ExprKind::TypeName(_)
             | tir::ExprKind::Index { .. }
             | tir::ExprKind::Slice { .. }
@@ -8388,6 +8397,8 @@ impl Checker<'_> {
                 else_block: None, ..
             }
             | K::Return { .. }
+            | K::Fail { .. }
+            | K::Try { .. }
             | K::Break { .. }
             | K::Continue { .. }
             | K::Byte(_)

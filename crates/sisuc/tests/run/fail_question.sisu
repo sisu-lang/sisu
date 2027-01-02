@@ -1,0 +1,49 @@
+// `?` evaluates its operand once and stops the rest of the enclosing statement.
+// GIVEN a function taking `mut holder: Holder` that appends `"x"` and then
+// `"{first()}: {n(ok)?}: {last()}"`
+// WHEN `n(ok)` fails and in a second run succeeds
+// THEN failure prints `first`, `n`, `Err("ok-bad")`, and `okx` without calling `last`, and success
+// prints `first`, `n`, `last`, `Ok(())`, and the joined report
+
+struct Holder {
+    report: string
+}
+
+fn first() -> string {
+    print("first")
+    "a"
+}
+
+fn last() -> string {
+    print("last")
+    "z"
+}
+
+fn n(ok: bool, err: string) -> i64 | string {
+    print("n")
+    if ok { Ok(7) } else { Err(err) }
+}
+
+fn f(mut holder: Holder, ok: bool, err: string) -> unit | string {
+    holder.report += "x"
+    holder.report += "{first()}: {n(ok, err)?}: {last()}"
+}
+
+fn main() {
+    let seed = read_line() ?? "ok"
+    let is_ok = seed.len() > 0
+    let is_bad = seed.len() == 0
+    let err = seed + "-bad"
+    let live = seed + "-alive"
+
+    let mut h1 = Holder(report: seed)
+    let r1 = f(mut h1, is_bad, err)
+    print(r1) // Err("ok-bad")
+    print(h1.report) // okx
+
+    let mut h2 = Holder(report: seed)
+    let r2 = f(mut h2, is_ok, err)
+    print(r2) // Ok(())
+    print(h2.report) // okxa: 7: z
+    print(live) // ok-alive
+}

@@ -1035,15 +1035,27 @@ impl Checker<'_> {
             // type that is known and is no array has a `push` method of its own. That method reads
             // its receiver and writes nothing, unless it takes `mut self`.
             let own_push = receiver_ty.is_some_and(|ty| !matches!(ty.kind(), TypeKind::Array(_)));
+            let result_unwrapped = self
+                .body
+                .hints
+                .flags
+                .result_try_q
+                .is_some_and(|(recv, _)| recv == receiver_expr.span);
             if method.name.as_str() == "push" && !own_push {
                 self.refuse_method(receiver_expr, (receiver_ty, method), args, Some(1));
-                return self.push(span, safe, (receiver, parked), receiver_expr, args);
+                return self.push(
+                    span,
+                    safe && !result_unwrapped,
+                    (receiver, parked),
+                    receiver_expr,
+                    args,
+                );
             }
-            if !safe && method.name.as_str() == "pop" && !own_push {
+            if (!safe || result_unwrapped) && method.name.as_str() == "pop" && !own_push {
                 self.refuse_method(receiver_expr, (receiver_ty, method), args, Some(0));
                 return self.pop(span, (receiver, parked), receiver_expr, args);
             }
-            if safe && method.name.as_str() == "pop" && !own_push {
+            if safe && !result_unwrapped && method.name.as_str() == "pop" && !own_push {
                 self.read_parked_for(parked.take(), &receiver, receiver_expr, safe_method);
                 self.stray(args);
                 let ret = receiver_ty.and_then(|ty| {
@@ -1060,6 +1072,7 @@ impl Checker<'_> {
                         access: None,
                         write: false,
                         peel: None,
+                        result_q: None,
                         unwrap: crate::diagnostic::UnwrapHelp::It,
                     }),
                     Err(failed) => {

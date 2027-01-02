@@ -26,6 +26,7 @@ mod conversions;
 mod dot_variant;
 mod enums;
 mod extend;
+mod fail;
 mod failed_bounds;
 mod failed_branches;
 mod failed_calls;

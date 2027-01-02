@@ -321,6 +321,10 @@ impl Walk {
             | Rvalue::Unary { operand, .. }
             | Rvalue::Print { operand, .. }
             | Rvalue::Dbg { operand, .. } => self.operand(operand),
+            Rvalue::MainFailed { lines, left_out } => {
+                self.operand(lines);
+                self.operand(left_out);
+            }
             Rvalue::CallValue {
                 callee,
                 args: operands,

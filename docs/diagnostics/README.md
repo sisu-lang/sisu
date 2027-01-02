@@ -215,6 +215,10 @@ reports the code, and `site/programs/explanations/<code>.json`. After you edit a
 | [E0210](E0210.md) | error | binding in `is` pattern |
 | [E0211](E0211.md) | error | `||` mixed with `let` in a condition |
 | [E0212](E0212.md) | error | cannot infer an enum type for `.Variant` |
+| [E0213](E0213.md) | error | `fail` or `?` in a function that cannot fail |
+| [E0214](E0214.md) | error | `?` on an optional in a function that returns no optional |
+| [E0215](E0215.md) | error | `?` on a plain value |
+| [E0216](E0216.md) | error | no conversion between error types |
 | [W0001](W0001.md) | warning | unreachable code |
 | [W0002](W0002.md) | warning | variable that is never reassigned |
 | [W0003](W0003.md) | warning | `todo` left in the program |

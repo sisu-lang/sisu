@@ -271,6 +271,13 @@ impl Printer<'_> {
                 flagged(format!("interp({})", parts.join(", ")), *calls)
             }
             Rvalue::ReadLine => "call read_line()".to_owned(),
+            Rvalue::MainFailed { lines, left_out } => {
+                format!(
+                    "call main_failed({}, {})",
+                    self.operand(lines),
+                    self.operand(left_out)
+                )
+            }
             Rvalue::Out { index } => format!("out {index}"),
             Rvalue::SetOut { index, value } => format!("set_out {index} {}", self.operand(value)),
             Rvalue::Chars(operand) => format!("chars {}", self.operand(operand)),

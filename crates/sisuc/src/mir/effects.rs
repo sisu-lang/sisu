@@ -159,6 +159,7 @@ pub(super) fn borrowed_place(value: &Rvalue) -> Option<&Place> {
         | Rvalue::Concat { .. }
         | Rvalue::Interpolate { .. }
         | Rvalue::ReadLine
+        | Rvalue::MainFailed { .. }
         | Rvalue::Out { .. }
         | Rvalue::SetOut { .. }
         | Rvalue::Chars(_)
@@ -212,6 +213,10 @@ fn rvalue<'a>(
         | Rvalue::Unary { operand: op, .. }
         | Rvalue::Print { operand: op, .. }
         | Rvalue::Dbg { operand: op, .. } => operand(op, state, f),
+        Rvalue::MainFailed { lines, left_out } => {
+            operand(lines, state, f);
+            operand(left_out, state, f);
+        }
         Rvalue::Copy(place) => self::place(place, Effect::Read, state, f),
         Rvalue::Borrow(place) => self::place(place, Effect::ReadInPlace, state, f),
         Rvalue::CopyStr(_)

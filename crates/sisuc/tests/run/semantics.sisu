@@ -8,7 +8,7 @@ fn mid() -> i64 {
     3
 }
 
-fn fail() -> i64 {
+fn bad() -> i64 {
     print(1 / 0)
     0
 }
@@ -34,8 +34,8 @@ fn main() {
     print(x)
     print(-x)
     print(sign(-5))
-    print(3 < 2 < fail())
-    print(2 > 3 > fail())
+    print(3 < 2 < bad())
+    print(2 > 3 > bad())
     print(pick(true))
     print(pick(false))
     print(1 != 2)

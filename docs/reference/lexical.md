@@ -104,7 +104,7 @@ These words are keywords. A keyword cannot be a name.
 | Keywords | |
 | --- | --- |
 | Declarations | `fn`, `struct`, `enum`, `interface`, `extend`, `const`, `type`, `let`, `mut` |
-| Control flow | `if`, `else`, `while`, `for`, `in`, `loop`, `match`, `break`, `continue`, `return` |
+| Control flow | `if`, `else`, `while`, `for`, `in`, `loop`, `match`, `break`, `continue`, `return`, `fail` |
 | Values | `true`, `false`, `None`, `self` |
 | Other | `is`, `move`, `todo`, `_`, `Self` (a type) |
 

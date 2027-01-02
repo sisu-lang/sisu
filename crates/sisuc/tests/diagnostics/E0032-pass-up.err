@@ -1,0 +1,12 @@
+error[E0032]: expected `i64 | B`, found `i64 | A`
+  --> E0032-pass-up.sisu:23:5
+   |
+22 | fn f() -> i64 | B {
+   |           ------- `f` returns `i64 | B`
+23 |     g()
+   |     ^^^
+   |
+   = help: pass the failure up with `?`: `g()?`
+
+sisu: 1 error
+sisu: for more on a code, run `sisu explain <code>`: E0032

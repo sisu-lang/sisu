@@ -1,0 +1,16 @@
+// GIVEN a `let ... else` inside a function that returns a result
+// WHEN the `else` block can finish
+// THEN E0172 names `fail` in its help
+enum LoadError: Error {
+    Missing
+}
+
+fn f(r: string | LoadError) -> unit | LoadError {
+    let Ok(t) = r else { 0 }
+    let _ = t
+    Ok(print("done"))
+}
+
+fn main() {
+    let _ = f(Err(LoadError.Missing))
+}

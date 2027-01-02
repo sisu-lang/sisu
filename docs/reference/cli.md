@@ -91,7 +91,7 @@ sisu run -e 'fn main(args: [string]) { print(args) }' -- -x --flag
 | Code | Meaning |
 | --- | --- |
 | `0` | Success (all checks, tests or verification gates passed, or `main` returned) |
-| `1` | Compile error, tool error, failing test, failing verification gate or unknown diagnostic code |
+| `1` | Compile error, tool error, failing test, failing verification gate, unknown diagnostic code or a program whose `main` returned a failure |
 | `2` | Invalid command-line flags or usage error |
 | `101` | A running program panicked ([panic](functions.md#panic)) |
 

@@ -1,0 +1,18 @@
+// GIVEN a result holding an optional struct `S? | LoadError`
+// WHEN `r?.x` accesses field `x` without unwrapping the optional
+// THEN E0062 offers a safe fix that wraps `r?` in parentheses before `?.`
+struct S {
+    x: i64
+}
+
+enum LoadError: Error {
+    Missing
+}
+
+fn f(r: S? | LoadError) -> i64? | LoadError {
+    r?.x
+}
+
+fn main() {
+    let _ = f(Err(LoadError.Missing))
+}

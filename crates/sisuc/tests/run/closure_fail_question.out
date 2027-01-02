@@ -1,0 +1,6 @@
+Err("ok-closure-fail")
+Err("ok-inner-err")
+Ok(12)
+None
+18
+ok-live 3

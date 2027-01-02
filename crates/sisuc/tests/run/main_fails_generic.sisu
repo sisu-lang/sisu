@@ -1,0 +1,18 @@
+// GIVEN a generic `Error` struct that uses default `Error.source` and is returned from `main`
+// WHEN the program runs
+// THEN stderr holds `error: wrap: hi` and it exits 1
+// exit: 1
+struct Wrap<T: Display>: Error {
+    v: T
+
+    fn to_string(self) -> string {
+        "wrap: {self.v}"
+    }
+}
+
+fn main() -> unit | Wrap<string> {
+    let seed = read_line() ?? "hi"
+    if seed != "ok" {
+        fail Wrap(v: seed)
+    }
+}

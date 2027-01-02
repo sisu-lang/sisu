@@ -696,6 +696,8 @@ impl Checker<'_> {
             ExprKind::Return { .. } | ExprKind::Break { .. } | ExprKind::Continue { .. } => {
                 failed_jump(self.jump_expr(e))
             }
+            ExprKind::Fail { keyword, operand } => self.check_fail(e.span, *keyword, operand),
+            ExprKind::Try { question, operand } => self.check_try(e.span, *question, operand),
             ExprKind::Block(block) => {
                 let checked = if e.span == block.span {
                     self.block(block, expected)
@@ -1895,6 +1897,7 @@ fn without_value(e: &tir::Expr, mode: ValueWalk, checker: &Checker<'_>) -> Optio
         | tir::ExprKind::Panic(_)
         | tir::ExprKind::Assert { .. }
         | tir::ExprKind::ReadLine
+        | tir::ExprKind::MainFailed { .. }
         | tir::ExprKind::TypeName(_)
         | tir::ExprKind::ArrayLit(_)
         | tir::ExprKind::ArrayFill { .. }
@@ -2070,6 +2073,7 @@ impl Checker<'_> {
                 | tir::ExprKind::Print { .. }
                 | tir::ExprKind::Panic(_)
                 | tir::ExprKind::ReadLine
+                | tir::ExprKind::MainFailed { .. }
                 | tir::ExprKind::TypeName(_)
                 | tir::ExprKind::Index { .. }
                 | tir::ExprKind::Slice { .. }

@@ -1399,3 +1399,49 @@ fn closure_conformance_names_should_link_across_codegen_units() {
         include_str!("run/closure_conformance_names.out")
     );
 }
+
+/// GIVEN a failing `main(mut args: [string]) -> unit | CountErr` with padding functions
+/// WHEN built with `--codegen-units 2` and run with one argument
+/// THEN it links across units, exits 1, and prints `error: count 2` to stderr
+#[test]
+fn failing_main_with_args_should_link_across_units() {
+    let source = format!(
+        "struct CountErr: Error {{
+    n: i64
+
+    fn to_string(self) -> string {{
+        \"count {{self.n}}\"
+    }}
+}}
+
+fn helper(mut args: [string]) -> unit | CountErr {{
+    args.push(\"extra\")
+    if args.len() > 0 {{
+        fail CountErr(n: args.len())
+    }}
+}}
+
+fn main(mut args: [string]) -> unit | CountErr {{
+    helper(mut args)?
+}}
+{}",
+        pads()
+    );
+    let dir = fixture(
+        "failing_main_with_args_cgu2",
+        &[("failing_main.sisu", &source)],
+    );
+    let (exe, _) = build(
+        &dir,
+        "failing_main",
+        "2-rc",
+        &["--codegen-units", "2", "--rc-checks"],
+    );
+    let out = Command::new(&exe)
+        .arg("one")
+        .output()
+        .expect("the program starts");
+    assert_eq!(out.status.code(), Some(1));
+    assert_eq!(String::from_utf8_lossy(&out.stdout), "");
+    assert_eq!(String::from_utf8_lossy(&out.stderr), "error: count 2\n");
+}

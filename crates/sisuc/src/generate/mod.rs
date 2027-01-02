@@ -174,6 +174,9 @@ const STATEMENT_MOST: u64 = (MAX_BOUND + 1) * (MAX_BOUND + 1) * (MAX_BOUND + 1);
 /// remainder 1, so `seed_1_program_passes` and `seed_1_rewritten_passes` run the form with the
 /// clean, verify and exit checks. The value 1 is not 5, the gate of `leaves`.
 pub(crate) const MAIN_ARGS_GATE: u8 = 1;
+/// The remainder, modulo 8, of the XOR of all input bytes that gives `main` the return type
+/// `unit | string` and a guarded `fail`. The value 2 is disjoint from `MAIN_ARGS_GATE` and `5`.
+pub(crate) const MAIN_FAIL_GATE: u8 = 2;
 
 /// Accepts every byte string. When `data` runs out, every choice is the smallest valid one.
 pub(crate) fn generate(data: &[u8]) -> Generated {
@@ -209,6 +212,7 @@ pub(crate) fn generate(data: &[u8]) -> Generated {
     let fold = data.iter().fold(0, |fold, byte| fold ^ byte);
     g.ctx.leaves = fold % 8 == 5;
     // The gate of `main_args` is `MAIN_ARGS_GATE`.
+    g.ctx.main_fail = fold % 8 == MAIN_FAIL_GATE;
     let (cost, known, expected) = g.program(fold % 8 == MAIN_ARGS_GATE);
     let items = mistake::item_sites(&g.w.out.program);
     g.w.out.sites.extend(items);
@@ -329,6 +333,8 @@ struct GenContext {
     /// True after an expression in the current statement has an effect or may panic.
     /// Later expressions may not move before it (decision 2).
     effect: bool,
+    /// Whether `main` returns `unit | string` with a guarded `fail` (`MAIN_FAIL_GATE`).
+    main_fail: bool,
     /// Whether `main` holds a `return`.
     returns: bool,
     /// Where `program` holds the literal that `literal` wrote last, for `declared`.
