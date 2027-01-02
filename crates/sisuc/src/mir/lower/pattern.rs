@@ -316,7 +316,7 @@ impl Lowering<'_> {
         }
     }
 
-    /// Lowers `let bind = optional else { else_block }`, as `if_some` lowers `if let`.
+    /// Lowers `let bind = optional else { else_block }`, as `CondClause::LetSome` lowers `if let`.
     /// A borrowed place goes into a temporary that `fail` ends before `else_block`, while `pass`
     /// pushes it onto `self.scope` and borrows the payload into `bind`. A `let mut` name, or any
     /// other scrutinee, copies into an owned optional, whose payload `bind` takes.

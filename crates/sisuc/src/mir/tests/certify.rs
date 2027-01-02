@@ -9963,6 +9963,15 @@ fn set_out_should_reject_invalid_forms() {
     f.muts[0] = true;
     rejects(&f, 0, tmp, Rule::SetOut);
 
+    // Different local on `Operand::Read`: `set_out 0 read other`.
+    let mut b = Builder::new("read_of_other_local");
+    let _p = b.param("p", Type::I64);
+    let other = b.local("other", Type::I64);
+    b.block(vec![set_out(None, 0, read(other))], ret());
+    let mut f = b.finish();
+    f.muts[0] = true;
+    rejects(&f, 0, other, Rule::SetOut);
+
     // Projected read, non-`mut` parameter, out-of-bounds index, destination, `Use`, and `Const`.
     let (f, p) = mut_fn("projected_read", Type::I64, true, &|_, p| {
         vec![set_out(None, 0, Operand::Read(field_at(p, 0)))]
@@ -9976,6 +9985,11 @@ fn set_out_should_reject_invalid_forms() {
 
     let (f, p) = mut_fn("oob_index_move", Type::STRING, true, &|_, p| {
         vec![set_out(None, 5, Operand::Move(p))]
+    });
+    rejects(&f, 0, p, Rule::SetOut);
+
+    let (f, p) = mut_fn("oob_index_at_len_const", Type::I64, true, &|_, _| {
+        vec![set_out(None, 1, Operand::Const(Const::Int(1, Type::I64)))]
     });
     rejects(&f, 0, p, Rule::SetOut);
 
@@ -9999,6 +10013,18 @@ fn set_out_should_reject_invalid_forms() {
         vec![set_out(None, 0, Operand::Const(Const::Int(1, Type::I64)))]
     });
     rejects(&f, 0, p, Rule::SetOut);
+
+    // Non-zero in-bounds index (`0 < index < locals.len()`): fallback reports `LocalId(1)`.
+    let mut b = Builder::new("const_operand_second_param");
+    let _p0 = b.param("p0", Type::I64);
+    let p1 = b.param("p1", Type::I64);
+    b.block(
+        vec![set_out(None, 1, Operand::Const(Const::Int(1, Type::I64)))],
+        ret(),
+    );
+    let mut f = b.finish();
+    f.muts[1] = true;
+    rejects(&f, 0, p1, Rule::SetOut);
 
     // `SetOut` clears `call`, so `s = out 0` after `set_out` still fails `Rule::Out`.
     let (f, s) = mut_fn("out_after_set_out", Type::STRING, true, &|_, s| {

@@ -172,7 +172,8 @@ pub(crate) fn certify_in(function: &Function, functions: &[Function]) -> Result<
 /// Only `release`s, `end`s and other `out`s may come between them. Codegen tracks the in-out
 /// slots of that call, so no other call may come between. The call must also flag that index, a
 /// `DynCall` or `CallValue` in its `modes` and a direct call in its callee's `muts`: codegen
-/// records an in-out slot for a flagged argument only.
+/// records an in-out slot for a flagged argument only. Each `set_out` must also hand back its own
+/// `mut` parameter local with no destination, and it clears the tracked call.
 fn outs(function: &Function, functions: &[Function]) -> Result<(), Violation> {
     for (b, block) in function.blocks.iter().enumerate() {
         // The arguments of the nearest call, and its `mut` flags when they are known.
