@@ -20,7 +20,6 @@ use alloc::alloc::{Layout, alloc, dealloc, realloc};
 use alloc::borrow::Cow;
 use alloc::format;
 use alloc::string::String;
-use alloc::vec::Vec;
 use core::fmt::Write as _;
 use core::sync::atomic::{AtomicU64, Ordering::Relaxed};
 
@@ -194,6 +193,14 @@ struct Sink {
 }
 
 impl Sink {
+    /// Returns a closed, block-buffered sink with all-zero bytes so `STDOUT` stays in `.bss`.
+    const fn empty() -> Sink {
+        Sink {
+            file: None,
+            line_buffered: false,
+        }
+    }
+
     /// Duplicates file descriptor 1. A closed standard output (`EBADF`) is not an error: its
     /// output is dropped. Any other failure, such as `EMFILE`, is one the caller reports.
     fn open() -> Result<Sink, OsError> {
@@ -212,8 +219,10 @@ impl Sink {
 /// What `print` has collected and not yet written. Like C stdio, it writes at once to a
 /// terminal and in blocks otherwise.
 struct Stdout {
-    buffer: Vec<u8>,
-    sink: Option<Sink>,
+    buffer: [u8; RESERVED],
+    len: usize,
+    opened: bool,
+    sink: Sink,
 }
 
 impl Stdout {
@@ -229,11 +238,13 @@ impl Stdout {
     /// Bytes that would outgrow it go straight out, after what it holds.
     fn append_piece(&mut self, bytes: &[u8]) -> Result<(), OsError> {
         self.open()?;
-        if bytes.len() < RESERVED - self.buffer.len() {
-            self.buffer.extend_from_slice(bytes);
+        if bytes.len() < RESERVED - self.len {
+            let end = self.len + bytes.len();
+            self.buffer[self.len..end].copy_from_slice(bytes);
+            self.len = end;
         } else {
             self.flush()?;
-            write_to(self.sink.as_ref(), bytes)?;
+            write_to(self.sink.file.as_ref(), bytes)?;
         }
         Ok(())
     }
@@ -242,25 +253,23 @@ impl Stdout {
     /// sink yet, and a newline buffered with no sink would be lost at the final flush.
     fn finish_line(&mut self) -> Result<(), OsError> {
         self.open()?;
-        self.buffer.push(b'\n');
+        self.buffer[self.len] = b'\n';
+        self.len += 1;
         self.end_line()
     }
 
     /// Opens the sink at the first `print`.
     fn open(&mut self) -> Result<(), OsError> {
-        if self.sink.is_none() {
-            // One allocation, once: the buffer never outgrows this. A flush follows any
-            // line that takes it to `BUFFER_CAPACITY`.
-            self.buffer.reserve_exact(RESERVED);
-            self.sink = Some(Sink::open()?);
+        if !self.opened {
+            self.sink = Sink::open()?;
+            self.opened = true;
         }
         Ok(())
     }
 
     /// Writes out the buffer when the terminal wants each line, or when it is full enough.
     fn end_line(&mut self) -> Result<(), OsError> {
-        let line_buffered = self.sink.as_ref().is_some_and(|sink| sink.line_buffered);
-        if line_buffered || self.buffer.len() >= BUFFER_CAPACITY {
+        if self.sink.line_buffered || self.len >= BUFFER_CAPACITY {
             self.flush()
         } else {
             Ok(())
@@ -270,23 +279,25 @@ impl Stdout {
     /// Writes out the buffer. The buffer is emptied even when the write fails, so nothing
     /// tries the same bytes again, and the panic that a failure causes is the only error.
     fn flush(&mut self) -> Result<(), OsError> {
-        let result = write_to(self.sink.as_ref(), &self.buffer);
-        self.buffer.clear();
+        let result = write_to(self.sink.file.as_ref(), &self.buffer[..self.len]);
+        self.len = 0;
         result
     }
 }
 
-/// Writes `bytes` to the sink's file; with no file, standard output is closed and they are dropped.
-fn write_to(sink: Option<&Sink>, bytes: &[u8]) -> Result<(), OsError> {
-    match sink.and_then(|sink| sink.file.as_ref()) {
+/// Writes `bytes` to `file`; with no file, standard output is closed and they are dropped.
+fn write_to(file: Option<&OwnedFd>, bytes: &[u8]) -> Result<(), OsError> {
+    match file {
         Some(fd) => os::write_all_fd(fd.as_raw_fd(), bytes),
         None => Ok(()),
     }
 }
 
 static STDOUT: SpinLock<Stdout> = SpinLock::new(Stdout {
-    buffer: Vec::new(),
-    sink: None,
+    buffer: [0; RESERVED],
+    len: 0,
+    opened: false,
+    sink: Sink::empty(),
 });
 
 /// Runs `f` on the output buffer.
@@ -305,11 +316,81 @@ fn print_bytes(bytes: &[u8]) {
     }
 }
 
+/// Buffer size for `StderrBuf`: holds a typical panic line in one write.
+const STDERR_BUF_CAPACITY: usize = 512;
+
+/// Buffer size for `eprint_bytes`: matches Linux `PIPE_BUF` for single-write atomicity.
+const EPRINT_LINE_CAP: usize = 4096;
+
+/// Stack-buffered writer for standard error that ignores write errors.
+struct StderrBuf {
+    fd: i32,
+    buf: [u8; STDERR_BUF_CAPACITY],
+    len: usize,
+}
+
+impl StderrBuf {
+    const fn new(fd: i32) -> Self {
+        Self {
+            fd,
+            buf: [0; STDERR_BUF_CAPACITY],
+            len: 0,
+        }
+    }
+
+    fn flush(&mut self) {
+        if self.len > 0 {
+            let _ = os::write_all_fd(self.fd, &self.buf[..self.len]);
+            self.len = 0;
+        }
+    }
+}
+
+impl core::fmt::Write for StderrBuf {
+    fn write_str(&mut self, s: &str) -> core::fmt::Result {
+        let mut bytes = s.as_bytes();
+        while !bytes.is_empty() {
+            let space = STDERR_BUF_CAPACITY - self.len;
+            if space == 0 {
+                self.flush();
+                continue;
+            }
+            if self.len == 0 && bytes.len() >= STDERR_BUF_CAPACITY {
+                let _ = os::write_all_fd(self.fd, bytes);
+                break;
+            }
+            let take = bytes.len().min(space);
+            self.buf[self.len..self.len + take].copy_from_slice(&bytes[..take]);
+            self.len += take;
+            bytes = &bytes[take..];
+        }
+        Ok(())
+    }
+}
+
+/// Writes formatted text to `fd` with a stack buffer, ignoring write errors.
+fn eprint_fmt_to(fd: i32, args: core::fmt::Arguments<'_>) {
+    let mut err = StderrBuf::new(fd);
+    let _ = err.write_fmt(args);
+    err.flush();
+}
+
 /// Writes formatted text to standard error, ignoring write errors.
 pub(crate) fn eprint_fmt(args: core::fmt::Arguments<'_>) {
-    let mut text = String::new();
-    if text.write_fmt(args).is_ok() {
-        let _ = os::write_all_fd(2, text.as_bytes());
+    eprint_fmt_to(2, args);
+}
+
+/// Writes `bytes` and a newline to `fd` without heap allocation. Lines below `EPRINT_LINE_CAP`
+/// use one `write_all_fd` call; longer lines write the bytes and then the newline.
+fn eprint_bytes_to(fd: i32, bytes: &[u8]) {
+    if bytes.len() < EPRINT_LINE_CAP {
+        let mut line = [0_u8; EPRINT_LINE_CAP];
+        line[..bytes.len()].copy_from_slice(bytes);
+        line[bytes.len()] = b'\n';
+        let _ = os::write_all_fd(fd, &line[..=bytes.len()]);
+    } else {
+        let _ = os::write_all_fd(fd, bytes);
+        let _ = os::write_all_fd(fd, b"\n");
     }
 }
 
@@ -318,10 +399,7 @@ pub(crate) fn eprint_fmt(args: core::fmt::Arguments<'_>) {
 /// result is ignored: a closed or failing standard error drops the line, as it does a panic's.
 /// A pipe with no reader still kills the program with SIGPIPE.
 fn eprint_bytes(bytes: &[u8]) {
-    let mut line = Vec::with_capacity(bytes.len() + 1);
-    line.extend_from_slice(bytes);
-    line.push(b'\n');
-    let _ = os::write_all_fd(2, &line);
+    eprint_bytes_to(2, bytes);
 }
 
 fn stdout_panic(error: OsError) -> ! {
@@ -670,10 +748,8 @@ fn flush_and_ignore_sigpipe() {
 fn exit_with_panic(prefix: core::fmt::Arguments<'_>, payload: core::fmt::Arguments<'_>) -> ! {
     // Earlier lines come out before the panic line.
     flush_and_ignore_sigpipe();
-    let mut payload_text = String::new();
-    let _ = payload_text.write_fmt(payload);
-    eprint_fmt(format_args!("{prefix}{payload_text}\n"));
-    test_support::finish_report(payload_text.as_bytes());
+    eprint_fmt(format_args!("{prefix}{payload}\n"));
+    test_support::finish_report_fmt(payload);
     os::exit(101)
 }
 
@@ -1112,7 +1188,7 @@ mod tests {
     /// bytes are checked here; the stderr bytes only by `eprint_writes_each_type_and_a_newline`.
     #[expect(unsafe_code, reason = "the test calls unsafe extern functions")]
     #[test]
-    fn str_output_reads_len_bytes() {
+    fn str_output_should_read_len_bytes() {
         let text = b"a\0b";
         // SAFETY: the pointer is non-null and readable for the length of `text`.
         unsafe { crate::text::sisu_print_str(text.as_ptr(), text.len()) };
@@ -1124,11 +1200,11 @@ mod tests {
         unsafe { sisu_eprint_str([].as_ptr(), 0) };
         // A terminal gets each line at once; otherwise both lines wait in the buffer.
         with_stdout(|out| {
-            let line_buffered = out.sink.as_ref().is_some_and(|sink| sink.line_buffered);
+            let line_buffered = out.sink.line_buffered;
             assert!(
-                line_buffered || out.buffer.ends_with(b"a\0b\n\n"),
+                line_buffered || out.buffer[..out.len].ends_with(b"a\0b\n\n"),
                 "{:?}",
-                out.buffer
+                &out.buffer[..out.len]
             );
         });
     }
@@ -1598,26 +1674,80 @@ mod tests {
     /// Bytes that fit, with their newline, join the buffer; longer ones go straight out, so
     /// the buffer keeps its one allocation.
     #[test]
-    fn append_bytes_never_outgrows_the_buffer() {
+    fn append_bytes_should_never_outgrow_the_buffer() {
         let mut out = Stdout {
-            buffer: Vec::with_capacity(RESERVED),
-            sink: Some(Sink {
-                file: None,
-                line_buffered: false,
-            }),
+            buffer: [0; RESERVED],
+            len: 0,
+            opened: true,
+            sink: Sink::empty(),
         };
         out.append_bytes(b"ab").expect("a closed sink drops output");
-        assert_eq!(out.buffer, b"ab\n");
+        assert_eq!(&out.buffer[..out.len], b"ab\n");
         // One byte too many to fit beside the newline.
         out.append_bytes(&[b'x'; RESERVED - 3])
             .expect("a closed sink drops output");
-        assert_eq!(out.buffer, b"\n");
-        assert_eq!(out.buffer.capacity(), RESERVED);
+        assert_eq!(&out.buffer[..out.len], b"\n");
         // Fits, and takes the buffer past `BUFFER_CAPACITY`, which writes it out.
         out.append_bytes(&[b'x'; BUFFER_CAPACITY])
             .expect("a closed sink drops output");
-        assert_eq!(out.buffer, b"");
-        assert_eq!(out.buffer.capacity(), RESERVED);
+        assert_eq!(out.len, 0);
+    }
+
+    /// GIVEN an empty fixed `Stdout` buffer
+    /// WHEN a piece of length `RESERVED - 1`, a piece of length `RESERVED`, and a flush run
+    /// THEN exact-fit lines flush with the newline, oversized pieces bypass the buffer, and flush
+    /// clears `len`
+    #[test]
+    fn stdout_fixed_buffer_should_handle_exact_and_oversized_pieces() {
+        let (mut reader, writer) = std::io::pipe().expect("a pipe should open");
+        #[expect(
+            unsafe_code,
+            reason = "transfers ownership of a raw fd from `PipeWriter`"
+        )]
+        // SAFETY: `writer.into_raw_fd()` transfers unique ownership of an open pipe descriptor.
+        let fd = unsafe { os::OwnedFd::from_raw_fd(writer.into_raw_fd()) };
+        let mut out = Stdout {
+            buffer: [0; RESERVED],
+            len: 0,
+            opened: true,
+            sink: Sink {
+                file: Some(fd),
+                line_buffered: false,
+            },
+        };
+        let mut expected = Vec::new();
+        // Spawn a reader thread so writes larger than the pipe buffer never block.
+        let handle = std::thread::spawn(move || {
+            let mut got = Vec::new();
+            reader
+                .read_to_end(&mut got)
+                .expect("the pipe should return all written bytes");
+            got
+        });
+
+        let exact = [b'a'; RESERVED - 1];
+        out.append_bytes(&exact)
+            .expect("exact-fit line should write out");
+        assert_eq!(out.len, 0, "exact-fit line should flush the buffer");
+        expected.extend_from_slice(&exact);
+        expected.push(b'\n');
+
+        let full = [b'b'; RESERVED];
+        out.append_piece(&full)
+            .expect("full-size piece should bypass the buffer");
+        assert_eq!(out.len, 0, "bypassed piece should leave len at 0");
+        expected.extend_from_slice(&full);
+
+        out.append_piece(b"tail")
+            .expect("short piece should buffer");
+        assert_eq!(&out.buffer[..out.len], b"tail");
+        out.flush().expect("flush should drain buffered bytes");
+        assert_eq!(out.len, 0, "flush should clear len to 0");
+        expected.extend_from_slice(b"tail");
+
+        drop(out);
+        let got = handle.join().expect("reader thread should finish");
+        assert_eq!(got, expected, "stdout bytes should match in order");
     }
 
     /// On a terminal, each line is written out at once, not when the buffer is full.
@@ -1631,15 +1761,17 @@ mod tests {
         // SAFETY: `writer.into_raw_fd()` transfers unique ownership of an open pipe descriptor.
         let fd = unsafe { os::OwnedFd::from_raw_fd(writer.into_raw_fd()) };
         let mut out = Stdout {
-            buffer: Vec::with_capacity(RESERVED),
-            sink: Some(Sink {
+            buffer: [0; RESERVED],
+            len: 0,
+            opened: true,
+            sink: Sink {
                 file: Some(fd),
                 line_buffered: true,
-            }),
+            },
         };
         out.append_bytes(b"ab")
             .expect("the pipe should take a line");
-        assert_eq!(out.buffer, b"", "the line should have gone out");
+        assert_eq!(out.len, 0, "the line should have gone out");
         // The reader sees the end of the pipe, not a wait, when the line was lost.
         drop(out);
         let mut line = [0; 3];
@@ -1647,6 +1779,62 @@ mod tests {
             .read_exact(&mut line)
             .expect("the line should be in the pipe");
         assert_eq!(&line, b"ab\n");
+    }
+
+    /// GIVEN short (< 512 B) and long (> 512 B) formatted outputs
+    /// WHEN `eprint_fmt_to` writes them to a pipe
+    /// THEN all bytes arrive intact across multiple chunks without truncation
+    #[cfg(not(miri))]
+    #[test]
+    fn eprint_fmt_should_write_short_and_long_output_without_truncation() {
+        let short = "short line\n";
+        let long_body = "x".repeat(super::STDERR_BUF_CAPACITY * 2 + 37);
+        let expected = format!("{short}prefix:{long_body}:suffix\n");
+        let (mut reader, writer) = std::io::pipe().expect("a pipe should open");
+        let fd = writer.as_raw_fd();
+        let handle = std::thread::spawn(move || {
+            let mut got = Vec::new();
+            reader
+                .read_to_end(&mut got)
+                .expect("the pipe should return all formatted bytes");
+            got
+        });
+        super::eprint_fmt_to(fd, format_args!("{short}"));
+        super::eprint_fmt_to(fd, format_args!("prefix:{long_body}:suffix\n"));
+        drop(writer);
+        let got = handle.join().expect("reader thread should finish");
+        assert_eq!(got, expected.as_bytes());
+    }
+
+    /// GIVEN byte slices below and at or above `EPRINT_LINE_CAP`
+    /// WHEN `eprint_bytes_to` writes them to a pipe
+    /// THEN each slice is delivered followed by a newline without heap allocation
+    #[cfg(not(miri))]
+    #[test]
+    fn eprint_bytes_should_write_short_and_long_lines_with_newline() {
+        let short = b"hello";
+        let boundary = vec![b'y'; super::EPRINT_LINE_CAP - 1];
+        let long = vec![b'z'; super::EPRINT_LINE_CAP + 123];
+        let mut expected = Vec::new();
+        for slice in [short.as_slice(), boundary.as_slice(), long.as_slice()] {
+            expected.extend_from_slice(slice);
+            expected.push(b'\n');
+        }
+        let (mut reader, writer) = std::io::pipe().expect("a pipe should open");
+        let fd = writer.as_raw_fd();
+        let handle = std::thread::spawn(move || {
+            let mut got = Vec::new();
+            reader
+                .read_to_end(&mut got)
+                .expect("the pipe should return all line bytes");
+            got
+        });
+        super::eprint_bytes_to(fd, short);
+        super::eprint_bytes_to(fd, &boundary);
+        super::eprint_bytes_to(fd, &long);
+        drop(writer);
+        let got = handle.join().expect("reader thread should finish");
+        assert_eq!(got, expected);
     }
 
     /// A standard output that is open but cannot be duplicated (EMFILE) is a failed write,
