@@ -1,0 +1,11 @@
+// GIVEN `in.txt` in the scratch directory and expected `out.txt`
+// WHEN the program reads `in.txt` and writes its content to `out.txt`
+// THEN `out.txt` matches byte for byte and stdout prints the confirmation
+fn main() -> unit | IoError {
+    let tag = read_line() ?? "ok"
+    let live = "live:" + tag
+    let text = read_file("in.txt")?
+    write_file("out.txt", text)?
+    print("copied") // copied
+    print(live) // live:ok
+}

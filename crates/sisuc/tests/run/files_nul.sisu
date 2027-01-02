@@ -1,0 +1,12 @@
+// GIVEN a path containing a NUL byte
+// WHEN `read_file` is called with it
+// THEN it fails with `Other` before any system call and keeps a counted value live
+fn main() {
+    let tag = read_line() ?? "ok"
+    let live = "live:" + tag
+    match read_file("a\0b") {
+        Ok(text) => print(text)
+        Err(err) => print(err.to_string()) // "a\0b": the path contains a NUL character
+    }
+    print(live) // live:ok
+}

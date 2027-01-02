@@ -1,0 +1,16 @@
+// GIVEN a missing file path
+// WHEN `match` matches `read_file("missing")` on `IoError.NotFound(path)`
+// THEN the arm runs with the path and the counted value stays live
+fn main() {
+    let tag = read_line() ?? "ok"
+    let live = "live:" + tag
+    match read_file("missing") {
+        Ok(text) => print(text)
+        Err(IoError.NotFound(path)) => {
+            print("missing:{path}") // missing:missing
+            print(IoError.NotFound(path: path).to_string()) // cannot open "missing": no such file or directory
+        }
+        Err(other) => print(other.to_string())
+    }
+    print(live) // live:ok
+}

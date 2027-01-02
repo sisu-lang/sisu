@@ -1,0 +1,6 @@
+// GIVEN a top-level enum named `IoError`
+// WHEN the compiler checks the file
+// THEN it reports E0026 because `IoError` is a built-in type name
+enum IoError {}
+
+fn main() {}

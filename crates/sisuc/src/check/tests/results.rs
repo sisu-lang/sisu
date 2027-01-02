@@ -14,19 +14,50 @@ pub(super) const STAND_INS: &[&str] = &[
 
 #[test]
 fn language_name_should_be_reserved() {
-    // GIVEN top-level declarations using `Error` or `Convert`
+    // GIVEN top-level declarations using `Error`, `Convert`, `IoError`, or `read_file`
     // WHEN each program is checked
-    // THEN each reports E0026 at the declared name
+    // THEN each reports E0026 or E0034 at the declared name, while a variant named `IoError` stays valid
+    with_prelude();
     let rows = [
-        ("interface Error {}\nfn main() {}\n", (1, 11)),
+        ("interface Error {}\nfn main() {}\n", Code::BuiltInName, (1, 11)),
         (
             "interface Convert<T> { fn convert(self) -> T }\nfn main() {}\n",
+            Code::BuiltInName,
             (1, 11),
         ),
-        ("enum Error { A }\nfn main() {}\n", (1, 6)),
+        ("enum Error { A }\nfn main() {}\n", Code::BuiltInName, (1, 6)),
+        (
+            "enum IoError {}\nfn main() {}\n",
+            Code::BuiltInName,
+            (1, 6),
+        ),
+        (
+            "fn read_file() {}\nfn main() {}\n",
+            Code::DefinedTwice,
+            (1, 4),
+        ),
     ];
-    for (src, pos) in rows {
-        codes(src, &[(Code::BuiltInName, pos)]);
+    for (src, code, pos) in rows {
+        codes(src, &[(code, pos)]);
+    }
+    let (_, ds) = checked("enum AppError {\n    IoError(IoError)\n}\nfn main() {}\n");
+    assert!(ds.is_empty(), "{ds:?}");
+}
+
+#[test]
+fn prelude_file_intrinsics_should_not_be_callable_by_user() {
+    // GIVEN user code outside the prelude
+    with_prelude();
+    // WHEN it calls `file_read`, `file_write`, `file_text`, or `file_reason`
+    // THEN each reports E0035 (FunctionNotFound)
+    for call in [
+        "file_read(\"a\")",
+        "file_write(\"a\", \"b\")",
+        "file_text()",
+        "file_reason()",
+    ] {
+        let src = format!("fn main() {{\n    let _ = {call}\n}}\n");
+        codes(&src, &[(Code::FunctionNotFound, (2, 13))]);
     }
 }
 
@@ -687,7 +718,7 @@ fn result_function_should_return_its_row() {
     // GIVEN functions returning results or plain `unit`
     with_prelude();
     let save = "fn save() -> unit | string { Ok(print(\"s\")) }\n";
-    let rows: [(&str, String, Vec<Wanted>); 8] = [
+    let rows: [(&str, String, Vec<Wanted>); 9] = [
         (
             "the tail is the success",
             "fn f() -> i64 | string { 5 }\nfn main() {}".to_string(),
@@ -727,6 +758,12 @@ fn result_function_should_return_its_row() {
             "a `unit?` body ending in `if` without `else` keeps its error",
             "fn f(c: bool) -> unit? { if c { print(\"a\") } }\nfn main() {}".to_string(),
             vec![(Code::BodyHasNoValue, (1, 46))],
+        ),
+        (
+            "a `unit | IoError` body ending in `write_file(p, t)` succeeds",
+            "fn f(p: string, t: string) -> unit | IoError { write_file(p, t) }\nfn main() {}"
+                .to_string(),
+            vec![],
         ),
     ];
     // WHEN each program is checked

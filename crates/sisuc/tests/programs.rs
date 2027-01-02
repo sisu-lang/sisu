@@ -2142,6 +2142,86 @@ fn read_line_should_return_none_when_stdin_is_closed() {
     }
 }
 
+/// GIVEN a 1 MiB UTF-8 file in a scratch directory
+/// WHEN `read_file` reads it, with and without `-O2`
+/// THEN it exits 0 and prints the full length and boundary bytes
+#[test]
+fn read_file_should_read_one_mebibyte() {
+    let dir = empty_dir("read_file_one_mib");
+    let mut data = generated_lines(1 << 20);
+    data.resize(1 << 20, b'a');
+    assert_eq!(data.len(), 1 << 20);
+    let path = dir.join("big.txt");
+    fs::write(&path, &data).expect("writes the 1 MiB fixture");
+    let source = "\
+fn main() -> unit | IoError {
+    let text = read_file(\"big.txt\")?
+    print(text.len())
+    print(text.get(0..5) ?? \"none\")
+    print(text.get(text.len() - 6..text.len()) ?? \"none\")
+}
+";
+    let expected_end = std::str::from_utf8(&data[data.len() - 6..]).expect("utf8 tail");
+    for o2 in [false, true] {
+        let exe = compile_tmp("read_file_one_mib", source, o2);
+        let out = Command::new(&exe)
+            .current_dir(&dir)
+            .output()
+            .expect("the program starts");
+        assert_eq!(out.status.code(), Some(0), "{:?}", out.status);
+        assert_eq!(
+            String::from_utf8_lossy(&out.stdout),
+            format!("{}\nline \n{expected_end}\n", data.len())
+        );
+        assert_eq!(String::from_utf8_lossy(&out.stderr), "");
+    }
+}
+
+/// GIVEN a file without read permission, when not running as root
+/// WHEN `read_file` reads it, with and without `-O2`
+/// THEN it reports `PermissionDenied` with its path
+#[test]
+fn read_file_should_report_permission_denied() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let id_out = Command::new("id").arg("-u").output().expect("runs id -u");
+    if String::from_utf8_lossy(&id_out.stdout).trim() == "0" {
+        return;
+    }
+    let dir = empty_dir("read_file_permission_denied");
+    let path = dir.join("secret.txt");
+    fs::write(&path, "hidden").expect("writes the fixture file");
+    fs::set_permissions(&path, fs::Permissions::from_mode(0o000))
+        .expect("removes read permission");
+    let source = "\
+fn main() {
+    match read_file(\"secret.txt\") {
+        Ok(_) => print(\"unexpected\")
+        Err(err) => print(err.to_string())
+    }
+}
+";
+    let result = panic::catch_unwind(AssertUnwindSafe(|| {
+        for o2 in [false, true] {
+            let exe = compile_tmp("read_file_permission_denied", source, o2);
+            let out = Command::new(&exe)
+                .current_dir(&dir)
+                .output()
+                .expect("the program starts");
+            assert_eq!(out.status.code(), Some(0), "{:?}", out.status);
+            assert_eq!(
+                String::from_utf8_lossy(&out.stdout),
+                "cannot open \"secret.txt\": permission denied\n"
+            );
+            assert_eq!(String::from_utf8_lossy(&out.stderr), "");
+        }
+    }));
+    let _ = fs::set_permissions(&path, fs::Permissions::from_mode(0o600));
+    if let Err(payload) = result {
+        panic::resume_unwind(payload);
+    }
+}
+
 /// GIVEN a program that prints 3000 lines and then dies by a stack overflow
 /// AND standard output is a pipe
 /// WHEN it runs

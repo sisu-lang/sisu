@@ -1,0 +1,12 @@
+// GIVEN a file containing invalid UTF-8 bytes
+// WHEN `read_file` reads it
+// THEN it fails with `NotUtf8`, prints the message with the path, and keeps a counted value live
+fn main() {
+    let tag = read_line() ?? "ok"
+    let live = "live:" + tag
+    match read_file("bad.txt") {
+        Ok(text) => print(text)
+        Err(err) => print(err.to_string()) // "bad.txt" is not valid UTF-8
+    }
+    print(live) // live:ok
+}
