@@ -12,6 +12,7 @@ mod pairs;
 mod params;
 mod pattern;
 mod reuse;
+mod shifts;
 mod structs;
 
 /// A program whose `f` holds every kind of expression and statement lowering handles.

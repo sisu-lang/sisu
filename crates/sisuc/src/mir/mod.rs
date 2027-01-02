@@ -90,6 +90,7 @@ mod pairs;
 mod params;
 mod print;
 mod reuse;
+mod shifts;
 
 #[cfg(test)]
 pub(crate) use adapt::{BORROW_ADAPTER_COPIES, VALUE_THUNK_COPIES};
@@ -962,10 +963,12 @@ fn finish(functions: &mut [Function], program: &tir::Program) {
     if cfg!(debug_assertions) {
         quiet_checked(functions);
     }
+    let muts: Vec<Vec<bool>> = functions.iter().map(|f| f.muts.clone()).collect();
     for function in &mut *functions {
         if function.fixed {
             continue;
         }
+        shifts::elide(function, &muts, program);
         pairs::remove_pairs(function);
     }
     if cfg!(debug_assertions) {

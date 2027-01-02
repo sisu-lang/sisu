@@ -56,7 +56,12 @@ pub(crate) fn analyze(f: &Function, functions: &[Function], program: &tir::Progr
     for block in &f.blocks {
         for stmt in &block.stmts {
             bump_steps();
-            mark_writes(stmt, functions, &mut candidate, &mut assigned);
+            mark_writes_with(
+                stmt,
+                |id| functions[id.0].muts.as_slice(),
+                &mut candidate,
+                &mut assigned,
+            );
         }
         check_terminator(&block.term);
     }
@@ -154,16 +159,16 @@ fn classify_operand(op: &Operand) -> OperandKind {
     }
 }
 
-fn operand_type(f: &Function, program: &tir::Program, op: &Operand) -> Type {
+pub(super) fn operand_type(locals: &[super::Local], program: &tir::Program, op: &Operand) -> Type {
     match op {
         Operand::Const(Const::Int(_, ty) | Const::Float(_, ty) | Const::None { ty, .. }) => *ty,
         Operand::Const(Const::Bool(_)) => Type::BOOL,
         Operand::Const(Const::Char(_)) => Type::CHAR,
         Operand::Const(Const::Str(_)) => Type::STRING,
         Operand::Const(Const::Unit) => Type::UNIT,
-        Operand::Move(l) | Operand::Use(l) | Operand::Guarded(l) => f.locals[l.0].ty,
+        Operand::Move(l) | Operand::Use(l) | Operand::Guarded(l) => locals[l.0].ty,
         Operand::Read(place) => {
-            let mut ty = f.locals[place.local.0].ty;
+            let mut ty = locals[place.local.0].ty;
             for proj in &place.projections {
                 ty = proj.projected(program, ty);
             }
@@ -173,9 +178,9 @@ fn operand_type(f: &Function, program: &tir::Program, op: &Operand) -> Type {
 }
 
 #[deny(clippy::wildcard_enum_match_arm)]
-fn mark_writes(
+pub(super) fn mark_writes_with<'a>(
     stmt: &Statement,
-    functions: &[Function],
+    muts_of: impl Fn(tir::FuncId) -> &'a [bool],
     candidate: &mut [bool],
     assigned: &mut [bool],
 ) {
@@ -184,7 +189,7 @@ fn mark_writes(
             if let Some(d) = dest {
                 assigned[d.0] = true;
             }
-            mark_rvalue_mut_args(value, functions, candidate);
+            mark_rvalue_mut_args(value, muts_of, candidate);
         }
         Statement::Take { dest, place }
         | Statement::MoveOut { dest, place }
@@ -214,10 +219,14 @@ fn mark_writes(
 }
 
 #[deny(clippy::wildcard_enum_match_arm)]
-fn mark_rvalue_mut_args(value: &Rvalue, functions: &[Function], candidate: &mut [bool]) {
+fn mark_rvalue_mut_args<'a>(
+    value: &Rvalue,
+    muts_of: impl Fn(tir::FuncId) -> &'a [bool],
+    candidate: &mut [bool],
+) {
     match value {
         Rvalue::Call { func, args, .. } => {
-            let muts = &functions[func.0].muts;
+            let muts = muts_of(*func);
             for (k, arg) in args.iter().enumerate() {
                 if muts.get(k).copied().unwrap_or(false) {
                     disqualify_arg_root(arg, candidate);
@@ -274,7 +283,7 @@ fn mark_rvalue_mut_args(value: &Rvalue, functions: &[Function], candidate: &mut 
 
 /// Guards that no `Terminator` variant silently gains local writes in the future.
 #[deny(clippy::wildcard_enum_match_arm)]
-fn check_terminator(term: &Terminator) {
+pub(super) fn check_terminator(term: &Terminator) {
     match term {
         Terminator::Goto(_)
         | Terminator::Branch { .. }
@@ -335,7 +344,7 @@ fn constrain_assign(
             queue,
         ),
         Rvalue::Convert { operand, wrapping } => {
-            let from = operand_type(f, program, operand);
+            let from = operand_type(&f.locals, program, operand);
             let zero_extended = !*wrapping
                 && (from == Type::CHAR
                     || from

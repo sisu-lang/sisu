@@ -11354,3 +11354,46 @@ fn main(args: [string]) {\n\
         "signed parameter index should keep @sisu_panic_bounds at -O2:\n{param_body}"
     );
 }
+
+#[test]
+fn single_def_masked_shift_should_elide_helper_at_o2() {
+    // GIVEN `let bit = cur & 63; w >> bit` and a negative control with `let bit = cur & 64`
+    // WHEN compiled and optimized at `-O2`
+    // THEN the `cur & 63` shift emits no `@sisu.shift.*` call, while `cur & 64` keeps it
+    let src = "fn masked_ok(w: u64, cur: i64) -> u64 {\n\
+    let bit = cur & 63\n\
+    w >> bit\n\
+}\n\
+fn masked_wide(w: u64, cur: i64) -> u64 {\n\
+    let bit = cur & 64\n\
+    w >> bit\n\
+}\n\
+fn main(args: [string]) {\n\
+    print(masked_ok(u64(1), args.len()))\n\
+    print(masked_wide(u64(1), args.len()))\n\
+}\n";
+    let context = Context::create();
+    let ir = optimized_after(&context, src, OptLevel::O2, |module| {
+        for name in ["masked_ok", "masked_wide"] {
+            keep_functions(module, name);
+        }
+        for name in ["sisu.masked_ok", "sisu.masked_wide"] {
+            module
+                .get_function(name)
+                .expect("the module should define the test function")
+                .set_linkage(Linkage::External);
+        }
+    })
+    .print_to_string()
+    .to_string();
+    let ok_body = function_body(&ir, "@sisu.masked_ok(");
+    assert!(
+        !ok_body.contains("@sisu.shift."),
+        "single-def `cur & 63` shift should emit no @sisu.shift.* call at -O2:\n{ok_body}"
+    );
+    let wide_body = function_body(&ir, "@sisu.masked_wide(");
+    assert!(
+        wide_body.contains("@sisu.shift."),
+        "single-def `cur & 64` shift should keep @sisu.shift.* call at -O2:\n{wide_body}"
+    );
+}
