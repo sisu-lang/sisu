@@ -29,7 +29,7 @@ This table lists the operators from the highest precedence to the lowest:
 
 | Operators | Kind | Grouping |
 | --- | --- | --- |
-| `.`, `?.`, `[]`, a call `f(...)` | Postfix | From left to right |
+| `.`, `?.`, `?`, `[]`, a call `f(...)` | Postfix | From left to right |
 | `-`, `!`, `~` | Unary prefix | From right to left |
 | `*`, `/`, `%` | Multiplication | From left to right |
 | `+`, `-` | Addition | From left to right |
@@ -618,17 +618,20 @@ raise
 
 `x?` on a result gives the success, or ends the enclosing function with the failure. On an optional, `x?` gives the value, or ends the function with `None`. `r ?? d` on a result gives the success, or `d` on any failure ([The `?` operator](errors.md#the--operator)).
 
-```sisu pending
-fn parse(text: string) -> i64 | string {
-    i64(text) ?? fail "not a number: {text}"
+```sisu
+fn check(text: string) -> i64 | string {
+    if text == "" {
+        fail "empty"
+    }
+    text.len()
 }
 
 fn twice(text: string) -> i64 | string {
-    parse(text)? * 2
+    check(text)? * 2
 }
 
 fn main() {
-    print(twice("21") ?? 0)            // 42
+    print(twice("sisu") ?? 0)          // 8
 }
 ```
 

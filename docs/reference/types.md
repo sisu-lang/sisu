@@ -497,7 +497,7 @@ fn main() {
 
 ### Results today
 
-`T | E` and `Result<T, E>` work today, with `Error` (with default `source` returning `None`) and `Convert<T>` in `lang.sisu`, and `extend string: Error {}` in the prelude. `fail`, `?`, `read_file`, `write_file`, `IoError`, `AnyError`, `.context()`, error return traces, `@from`, and `main() -> unit | E` are still planned ([Errors and Result](errors.md)).
+`T | E`, `Result<T, E>`, `fail`, `?`, `?.` on results, and `main() -> unit | E` work today. `Error` (with default `source` returning `None`), `Convert<T>`, and `extend string: Error {}` are in `lang.sisu` and the prelude. `read_file`, `write_file`, `IoError`, `AnyError`, `.context()`, error return traces, and `@from` are still planned ([Errors and Result](errors.md)).
 
 ```sisu
 fn divide(a: i64, b: i64) -> i64 | string {
@@ -531,8 +531,11 @@ fn main() {
 - A short pattern on a result in `if let`, `while let`, or `let ... else` is an error. Write `Ok(...)` or `Err(...)`. [E0131](../diagnostics/E0131.md)
 - An unused result is an error. Write `let _ = e` to ignore it on purpose. [E0209](../diagnostics/E0209.md)
 - Printing a result directly builds with a warning. [W0015](../diagnostics/W0015.md)
-- `r?` is not built yet and reports a syntax error. [E0011](../diagnostics/E0011.md)
-- `main` cannot return a `Result` today. [E0029](../diagnostics/E0029.md)
+- `fail e` returns `Err(e)` from the enclosing function, and `r?` passes a failure up on a result or `None` on an optional. `fail` or `?` on a result outside a result-returning function is an error. [E0210](../diagnostics/E0210.md)
+- `?` on an optional outside an optional-returning function is an error. [E0211](../diagnostics/E0211.md)
+- `?` on a value that is neither a result nor an optional is an error. [E0212](../diagnostics/E0212.md)
+- `fail` or `?` with no `Convert<F>` to the enclosing error type is an error. [E0213](../diagnostics/E0213.md)
+- `main` can return `unit | E`. On failure, it writes its error chain to standard error and exits with code 1. Any other result type or return type is an error. [E0029](../diagnostics/E0029.md)
 
 ```sisu
 fn main() {
@@ -595,6 +598,7 @@ fn main() {
 `never` is the type of an expression that never finishes. These expressions have the type `never`:
 
 - A call of [`panic`](functions.md#panic), and [`todo`](functions.md#todo).
+- A [`fail`](errors.md#fail) expression.
 - A block that reaches a `return`, `break` or `continue` statement, or another expression of the type `never`.
 - An `if` or a `match` whose branches are all of the type `never`.
 - A `loop` with no `break` that ends it, or whose `break`s all have a value of the type `never`.

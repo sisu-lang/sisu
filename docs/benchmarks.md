@@ -759,6 +759,8 @@ reason as struct paths while `check` stays linear. The two stage 2 body
 inference shapes, local array chain and open lets then closes, stay linear in
 every stage. `result fallbacks` (`n = 100`, also in `O2_SHAPES`) runs
 side-by-side `r ?? d` expressions on `i64 | string` and has no `KNOWN` row.
+`question chain` and `questions side by side` (both `n = 250`, also in
+`O2_SHAPES`) chain and repeat `?` on `i64 | string` and have no `KNOWN` row.
 
 Each interned `Type` entry stores its type with leading `?` removed. So optional
 wrap chain (#835) is linear in `check` and `mir`, and `mono` stays linear

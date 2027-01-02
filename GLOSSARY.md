@@ -112,7 +112,7 @@ writes no return type; an ordinary type that can be a type argument.
 _Avoid_: void
 
 **`never`**:
-The type of an expression that does not finish, such as `return`, or a
+The type of an expression that does not finish, such as `return`, `fail`, or a
 `loop` or `while true` with no `break`; it matches any type.
 
 **Conversion**:
@@ -550,7 +550,7 @@ An interface that the language itself uses. `Display` is for `print` and
 interpolation. `Eq` is for `==` and `!=`. `Ord` is for `<`, `<=`, `>` and `>=`.
 `NoCopy` marks a move-only struct or a generic parameter that accepts one.
 `Iterator` and `Iterable` are for `for` loops.
-`Error` is for the right side of `|` and for `main`. `Convert` is for `?`.
+`Error` is for the right side of `|` and for `main`. `Convert` is for `?` and `fail`.
 
 **Requirement**:
 A method signature (a method requirement) or associated type an interface declares, which each

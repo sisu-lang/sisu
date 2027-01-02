@@ -1,6 +1,6 @@
 # Errors and Result
 
-Parts of this page are built today: `Error`, `Convert`, `T | E`, `fail`, `?`, and `??` on results. Plain values as one-layer `Ok` and `main() -> unit | E` work too, with result patterns ([E0131](../diagnostics/E0131.md)), one-error-type checks ([E0207](../diagnostics/E0207.md), [E0208](../diagnostics/E0208.md)), unused results ([E0209](../diagnostics/E0209.md)), and print warnings ([W0015](../diagnostics/W0015.md)). The `sisu pending` examples below still need `i64(string)`, `read_file`, `write_file`, `IoError`, `AnyError`, `.context()`, or `@from`. See [Results today](types.md#results-today) for more examples that run today.
+Parts of this page are built today: `Error`, `Convert`, `T | E`, `fail`, `?`, `?.` on results, and `??` on results. Plain values as one-layer `Ok` and `main() -> unit | E` work too. So do result patterns ([E0131](../diagnostics/E0131.md)), one-error-type checks ([E0207](../diagnostics/E0207.md), [E0208](../diagnostics/E0208.md)), unused results ([E0209](../diagnostics/E0209.md)), failure checks ([E0210](../diagnostics/E0210.md) to [E0213](../diagnostics/E0213.md)), and print warnings ([W0015](../diagnostics/W0015.md)). The `sisu pending` examples below still need `i64(string)`, `read_file`, `write_file`, `IoError`, `AnyError`, `.context()`, error return traces, or `@from`. See [Results today](types.md#results-today) for more examples that run today.
 
 A function that can fail says so in its return type. The type `T | E` holds a *success* of the type `T`, or a *failure* of the *error type* `E`. A value of that type is a *result*.
 
@@ -302,22 +302,29 @@ The last expression of a function body is its value, so a `unit | E` body that e
 
 ## A main that fails
 
-`main` can return a `unit | E`. When it returns a failure, the program writes `error: ` and the text of the error to standard error, and ends with the exit code 1.
+`main` can return a `unit | E`. On failure, it flushes standard output and writes `error: ` with the error text to standard error. Then it exits with code 1. Each `source()` error follows on a `caused by: ` line, up to 32 causes. After 32 causes, the program writes `more causes were left out`.
 
-```sisu pending
-fn parse(text: string) -> i64 | string {
-    i64(text) ?? fail "not a number: {text}"
+```sisu fails
+fn check(text: string) -> i64 | string {
+    if text == "12x" {
+        fail "not a number: {text}"
+    }
+    12
 }
 
 fn main() -> unit | string {
-    let n = parse("12x")?
+    let n = check("12x")?
     print(n)
 }
 ```
 
+```stderr
+error: not a number: 12x
+```
+
 The program above writes `error: not a number: 12x` to standard error. A panic still ends the program with the exit code 101.
 
-Set `SISU_BACKTRACE` to any value other than `0` or empty. A failing `main` then prints an error return trace of the sites it passed through.
+Error return traces are not built yet. When they land, setting `SISU_BACKTRACE` to any value other than `0` or empty will make a failing `main` print the sites the failure passed through.
 
 `main` with any other result type, or with a type other than `unit`, is an error ([E0029](../diagnostics/E0029.md)).
 
