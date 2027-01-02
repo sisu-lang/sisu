@@ -100,6 +100,7 @@ O2_SHAPES = (
     "side-by-side sum",
     "is chain",
     "let chain",
+    "cond or drops",
     "result fallbacks",
     "question chain",
     "questions side by side",
@@ -1496,6 +1497,30 @@ def let_chain(k: int) -> str:
     )
 
 
+def cond_or_drops(k: int) -> str:
+    """Return a program with `k + 1` `||` integer tests and 16 strings used only in `else`."""
+    # Fixed `m = 16` dying strings expose `k * m` edge-drop duplication when drops do not hoist.
+    # With `n = 25`, `8n + 1 = 201` stays below the parser nesting limit of 256 (E0071).
+    # Fixed-width 5-digit constants keep program text growth strictly linear at 2.00x per step.
+    cond = " || ".join(f"x == {10000 + i * 2}" for i in range(k + 1))
+    m = 16
+    lets = "".join(f'    let s{tag(i)} = seed + "{tag(i)}"\n' for i in range(m))
+    used = " + ".join(f"s{tag(i)}.len()" for i in range(m))
+    return (
+        "fn main(args: [string]) {\n"
+        '    let seed = if args.len() > 0 { args[0] } else { "s" }\n'
+        "    let x = args.len() + 1000\n"
+        f"{lets}"
+        f"    if {cond} {{\n"
+        '        print("hit")\n'
+        "    } else {\n"
+        f"        let total = {used}\n"
+        '        print("{total}")\n'
+        "    }\n"
+        "}\n"
+    )
+
+
 # The name of a shape, its `n` and the program at a size. The sizes are 0, n, 2n, 4n and 8n.
 SHAPES = {
     "functions": (250, functions),
@@ -1592,6 +1617,7 @@ SHAPES = {
     "questions side by side": (250, questions_side_by_side),
     "is chain": (100, is_chain),
     "let chain": (100, let_chain),
+    "cond or drops": (25, cond_or_drops),
 }
 
 

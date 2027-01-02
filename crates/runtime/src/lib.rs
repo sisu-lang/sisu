@@ -8,7 +8,7 @@ pub mod args;
 pub mod deferred;
 pub mod exit;
 pub mod float;
-pub mod heap;
+mod heap;
 mod os;
 mod repair;
 pub mod show;
@@ -1628,8 +1628,8 @@ mod tests {
         assert!(out.stdout.windows(want.len()).any(|w| w == want));
     }
 
-    /// Bytes that fit, with their newline, join the buffer; longer ones go straight out, so
-    /// the buffer keeps its one allocation.
+    /// Bytes that fit, with their newline, join the fixed buffer; longer lines bypass it without
+    /// growing the buffer.
     #[test]
     fn append_bytes_should_never_outgrow_the_buffer() {
         let mut out = Stdout {

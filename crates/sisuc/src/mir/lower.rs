@@ -3480,6 +3480,10 @@ impl<'a> Lowering<'a> {
         (!failed).then_some(out)
     }
 
+    #[expect(
+        clippy::too_many_lines,
+        reason = "lowers chained if/else-if clauses with direct-join optimization"
+    )]
     fn branches(
         &mut self,
         clauses: &[tir::CondClause],
@@ -3503,11 +3507,12 @@ impl<'a> Lowering<'a> {
             let mut else_entry: Option<BlockId> = None;
             let mut all_passed = true;
 
-            // Single-clause `if` with no `else` and no cover probe reuses `join` as `else_entry`.
+            // Reuse `join` as `else_entry` only for a simple single-clause `if` without `else`.
             let direct_join_else = cur_else.is_none()
                 && !(self.verify && cur_cover.and_then(|c| c.else_id).is_some())
                 && cur_clauses.len() == 1
-                && cur_clauses[0].cover().is_none();
+                && cur_clauses[0].cover().is_none()
+                && !pattern::is_compound_branch_cond(&cur_clauses[0]);
 
             for clause in cur_clauses {
                 let passed = if direct_join_else {

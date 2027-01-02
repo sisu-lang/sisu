@@ -1673,8 +1673,23 @@ impl Lowering<'_> {
                 let direct_else = else_id.is_none() && frames.is_empty();
                 let mut then_bb = None;
                 let mut fail_bb = if direct_else { *else_entry } else { None };
-                let (then_reached, else_reached) =
-                    self.lower_cond_branch(expr, &mut then_bb, &mut fail_bb);
+                let (then_reached, else_reached) = if is_compound_branch_expr(expr)
+                    && expr_touches_counted(expr, &self.locals, self.program)
+                {
+                    let Some(cond) = self.operand(expr) else {
+                        return false;
+                    };
+                    let t = *then_bb.get_or_insert_with(|| self.new_block());
+                    let e = *fail_bb.get_or_insert_with(|| self.new_block());
+                    self.terminate(Terminator::Branch {
+                        cond,
+                        then: t,
+                        else_: e,
+                    });
+                    (true, true)
+                } else {
+                    self.lower_cond_branch(expr, &mut then_bb, &mut fail_bb)
+                };
                 if else_reached && let Some(fb) = fail_bb {
                     if direct_else {
                         *else_entry = Some(fb);
@@ -1907,6 +1922,46 @@ impl Lowering<'_> {
         self.current = saved;
         next
     }
+}
+
+/// Whether `clause` is a compound boolean condition that `lower_cond_branch` may fan out to
+/// multiple false edges.
+pub(super) fn is_compound_branch_cond(clause: &crate::tir::CondClause) -> bool {
+    matches!(clause, crate::tir::CondClause::Cond { expr, .. } if is_compound_branch_expr(expr))
+}
+
+fn is_compound_branch_expr(expr: &Expr) -> bool {
+    matches!(
+        expr.kind,
+        ExprKind::Binary {
+            op: BinaryOp::And | BinaryOp::Or,
+            ..
+        } | ExprKind::Unary {
+            op: crate::tir::UnaryOp::Not,
+            ..
+        }
+    )
+}
+
+/// Returns whether any expression node inside `expr` has a counted type or names a counted local.
+fn expr_touches_counted(
+    expr: &Expr,
+    locals: &[crate::mir::Local],
+    program: &crate::tir::Program,
+) -> bool {
+    let mut found = false;
+    expr.visit_nodes(&mut |node| {
+        if found {
+            return;
+        }
+        if let crate::tir::Node::Expr(e) = node
+            && (e.ty.is_counted(&program.enums, &program.structs)
+                || matches!(e.kind, ExprKind::Local(id) if locals.get(id.0).is_some_and(|l| l.counted)))
+        {
+            found = true;
+        }
+    });
+    found
 }
 
 /// Committed scope entries for one `let`-chain clause and its lazy cleanup block.

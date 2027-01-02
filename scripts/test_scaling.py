@@ -843,6 +843,7 @@ class ScalingTest(unittest.TestCase):
             ("questions side by side", 250),
             ("is chain", 100),
             ("let chain", 100),
+            ("cond or drops", 25),
         ]
         self.assertEqual([(name, n) for name, (n, _) in sc.SHAPES.items()], sizes)
 
@@ -966,6 +967,7 @@ class ScalingTest(unittest.TestCase):
             "questions side by side": (lambda t: t.count("total += step("), 1),
             "is chain": (lambda t: t.count(" is Plus | Minus | Num("), 1),
             "let chain": (lambda t: t.count("if let a = maybe("), 1),
+            "cond or drops": (lambda t: t.count("x == "), 1),
         }
         self.assertEqual(list(parts), list(sc.SHAPES))
         for name, (_, make) in sc.SHAPES.items():
