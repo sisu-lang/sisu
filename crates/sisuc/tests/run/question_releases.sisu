@@ -11,23 +11,26 @@ struct Handle: NoCopy {
     label: string
 }
 
-fn step(n: i64, ok: bool) -> i64 | string {
-    if ok { Ok(n + 1) } else { Err("failed-{n}") }
+fn step(seed: string, n: i64, ok: bool) -> i64 | string {
+    if ok { Ok(n + 1) } else { Err("{seed}-failed-{n}") }
 }
 
-fn hold_all(n: i64, ok: bool) -> i64 | string {
-    let text = "text-{n}"
+fn hold_all(seed: string, n: i64, ok: bool) -> i64 | string {
+    let text = "{seed}-text-{n}"
     let items = [n, n + 1, n + 2]
-    let info = Boxed(tag: "tag-{n}")
-    let handle = Handle(label: "handle-{n}")
-    let v = step(n, ok)?
+    let info = Boxed(tag: "{seed}-tag-{n}")
+    let handle = Handle(label: "{seed}-handle-{n}")
+    let v = step(seed, n, ok)?
     print("{text} {items.len()} {info.tag} {handle.label}")
     v
 }
 
 fn main() {
-    let live = "outer-ok"
-    print(hold_all(10, false)) // Err("failed-10")
-    print(hold_all(20, true)) // Ok(21)
-    print(live) // outer-ok
+    let seed = read_line() ?? "ok"
+    let is_ok = seed.len() > 0
+    let is_bad = seed.len() == 0
+    let live = seed + "-outer-ok"
+    print(hold_all(seed, seed.len() * 5, is_bad)) // Err("ok-failed-10")
+    print(hold_all(seed, seed.len() * 10, is_ok)) // Ok(21)
+    print(live) // ok-outer-ok
 }

@@ -2,7 +2,7 @@
 // GIVEN a function taking `mut holder: Holder` that appends `"x"` and then
 // `"{first()}: {n(ok)?}: {last()}"`
 // WHEN `n(ok)` fails and in a second run succeeds
-// THEN failure prints `first`, `n`, `Err("bad")`, and `x` without calling `last`, and success
+// THEN failure prints `first`, `n`, `Err("ok-bad")`, and `okx` without calling `last`, and success
 // prints `first`, `n`, `last`, `Ok(())`, and the joined report
 
 struct Holder {
@@ -19,26 +19,31 @@ fn last() -> string {
     "z"
 }
 
-fn n(ok: bool) -> i64 | string {
+fn n(ok: bool, err: string) -> i64 | string {
     print("n")
-    if ok { Ok(7) } else { Err("bad") }
+    if ok { Ok(7) } else { Err(err) }
 }
 
-fn f(mut holder: Holder, ok: bool) -> unit | string {
+fn f(mut holder: Holder, ok: bool, err: string) -> unit | string {
     holder.report += "x"
-    holder.report += "{first()}: {n(ok)?}: {last()}"
+    holder.report += "{first()}: {n(ok, err)?}: {last()}"
 }
 
 fn main() {
-    let live = "alive"
-    let mut h1 = Holder(report: "")
-    let r1 = f(mut h1, false)
-    print(r1) // Err("bad")
-    print(h1.report) // x
+    let seed = read_line() ?? "ok"
+    let is_ok = seed.len() > 0
+    let is_bad = seed.len() == 0
+    let err = seed + "-bad"
+    let live = seed + "-alive"
 
-    let mut h2 = Holder(report: "")
-    let r2 = f(mut h2, true)
+    let mut h1 = Holder(report: seed)
+    let r1 = f(mut h1, is_bad, err)
+    print(r1) // Err("ok-bad")
+    print(h1.report) // okx
+
+    let mut h2 = Holder(report: seed)
+    let r2 = f(mut h2, is_ok, err)
     print(r2) // Ok(())
-    print(h2.report) // xa: 7: z
-    print(live) // alive
+    print(h2.report) // okxa: 7: z
+    print(live) // ok-alive
 }

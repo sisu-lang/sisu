@@ -3,8 +3,8 @@
 // WHEN the closures fail with `fail`, `?` on a result, and `?` on an optional
 // THEN each failure returns from its closure only and outer locals remain valid
 
-fn maybe_num(ok: bool) -> i64 | string {
-    if ok { Ok(4) } else { Err("inner-err") }
+fn maybe_num(ok: bool, err: string) -> i64 | string {
+    if ok { Ok(4) } else { Err(err) }
 }
 
 fn maybe_opt(ok: bool) -> i64? {
@@ -20,43 +20,47 @@ fn run_opt(f: () -> i64?) -> i64? {
 }
 
 fn main() {
-    let outer = "outer-live"
-    let items = [10, 20, 30]
+    let seed = read_line() ?? "ok"
+    let is_ok = seed.len() > 0
+    let is_bad = seed.len() == 0
+    let base = seed.len() * 5
+    let outer = seed + "-live"
+    let items = [base, base + 10, base + 20]
 
     let r_fail = run_result(() => {
-        let local = "cl-fail-{items[0]}"
+        let local = "{seed}-fail-{items[0]}"
         let _ = local
-        fail "closure-fail"
+        fail seed + "-closure-fail"
     })
-    print(r_fail) // Err("closure-fail")
+    print(r_fail) // Err("ok-closure-fail")
 
     let r_try_err = run_result(() => {
-        let local = "cl-try-{items[1]}"
-        let v = maybe_num(false)?
+        let local = "{seed}-try-{items[1]}"
+        let v = maybe_num(is_bad, seed + "-inner-err")?
         v + local.len()
     })
-    print(r_try_err) // Err("inner-err")
+    print(r_try_err) // Err("ok-inner-err")
 
     let r_try_ok = run_result(() => {
-        let local = "cl-ok-{items[2]}"
-        let v = maybe_num(true)?
+        let local = "{seed}-ok-{items[2]}"
+        let v = maybe_num(is_ok, seed + "-inner-err")?
         v + local.len()
     })
     print(r_try_ok) // Ok(12)
 
     let o_none = run_opt(() => {
-        let local = "cl-opt-{items[0]}"
-        let v = maybe_opt(false)?
+        let local = "{seed}-opt-{items[0]}"
+        let v = maybe_opt(is_bad)?
         v + local.len()
     })
     print(o_none) // None
 
     let o_some = run_opt(() => {
-        let local = "cl-opt-{items[0]}"
-        let v = maybe_opt(true)?
+        let local = "{seed}-opt-{items[0]}"
+        let v = maybe_opt(is_ok)?
         v + local.len()
     })
     print(o_some) // 18
 
-    print("{outer} {items.len()}") // outer-live 3
+    print("{outer} {items.len()}") // ok-live 3
 }

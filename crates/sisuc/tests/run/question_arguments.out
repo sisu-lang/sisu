@@ -1,9 +1,9 @@
 make_string
 n
-Err("boom")
+Err("ok-boom")
 make_string
 n
-consume made-2 3
-kept-2
+consume ok-made-2 3
+ok-kept-2
 Ok(3)
-still-here
+ok-still-here

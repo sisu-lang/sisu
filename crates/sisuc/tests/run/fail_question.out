@@ -1,10 +1,10 @@
 first
 n
-Err("bad")
-x
+Err("ok-bad")
+okx
 first
 n
 last
 Ok(())
-xa: 7: z
-alive
+okxa: 7: z
+ok-alive

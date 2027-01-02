@@ -729,7 +729,7 @@ fn f(r: S? | E) -> i64? | E {
 fn main() {}
 ";
     // WHEN `r?.x` accesses field `x` without unwrapping the optional
-    let d = single_code("S12 row 5", src, Code::MayBeNone, "r");
+    let d = single_code("result optional field", src, Code::MayBeNone, "r");
     // THEN E0062 offers one safe fix that writes `(r?)?.x`, and the rewritten code checks clean
     let fixes = d.fixes();
     assert_eq!(fixes.len(), 1, "{fixes:?}");
@@ -760,7 +760,7 @@ fn g() -> i64 | A { Err(A.Fail) }
 ";
     // WHEN `f` returns `g()` directly without `?`
     let src = format!("{header}fn f() -> i64 | B {{\n    g()\n}}\nfn main() {{}}\n");
-    let d = single_code("S23 tail", &src, Code::Mismatch, "g()");
+    let d = single_code("tail pass-up", &src, Code::Mismatch, "g()");
     // THEN E0032 offers prose help and no fix (ADR 0054)
     assert!(d.help().is_some(), "{d:?}");
     assert!(d.fixes().is_empty(), "{d:?}");
@@ -775,13 +775,13 @@ fn f() -> i64 | C {
 }
 fn main() {}
 ";
-    let d = single_code("S23 no convert", no_conv, Code::Mismatch, "g()");
+    let d = single_code("no convert", no_conv, Code::Mismatch, "g()");
     assert!(d.help().is_none(), "{d:?}");
     assert!(d.fixes().is_empty(), "{d:?}");
 
     // WHEN `f` returns a plain `i64` and `g()` returns `i64 | A`, no `?` help is offered
     let plain_ret = format!("{header}fn f() -> i64 {{\n    g()\n}}\nfn main() {{}}\n");
-    let d = single_code("S23 plain ret", &plain_ret, Code::Mismatch, "g()");
+    let d = single_code("plain return", &plain_ret, Code::Mismatch, "g()");
     assert!(d.help().is_none(), "{d:?}");
     assert!(d.fixes().is_empty(), "{d:?}");
 }

@@ -2,14 +2,19 @@
 // GIVEN five functions that mutate `mut xs: [i64]` around `fail` and `?`
 // WHEN each function fails
 // THEN callers observe `[1, 0]`, `[1, 0]`, `[0, 0]`, `[0, 2]`, and `[0, 0]`
+// o2-calls: main fail_after_write 1
+// o2-calls: main try_after_write 1
+// o2-calls: main try_in_arg 1
+// o2-calls: main try_in_arg_after_inner 1
+// o2-calls: main try_in_index 1
 
-fn g() -> i64 | string {
-    fail "x"
+fn g(err: string) -> i64 | string {
+    fail err
 }
 
-fn g_mut(mut xs: [i64]) -> i64 | string {
+fn g_mut(mut xs: [i64], err: string) -> i64 | string {
     xs[1] = 2
-    fail "x"
+    fail err
 }
 
 fn f(mut xs: [i64], v: i64) {
@@ -20,50 +25,58 @@ fn f_elem(mut x: i64) {
     x = 9
 }
 
-fn fail_after_write(mut xs: [i64]) -> unit | string {
+@noinline
+fn fail_after_write(mut xs: [i64], err: string) -> unit | string {
     xs[0] = 1
-    fail "x"
+    fail err
 }
 
-fn try_after_write(mut xs: [i64]) -> unit | string {
+@noinline
+fn try_after_write(mut xs: [i64], err: string) -> unit | string {
     xs[0] = 1
-    let _ = g()?
+    let _ = g(err)?
 }
 
-fn try_in_arg(mut xs: [i64]) -> unit | string {
-    f(mut xs, g()?)
+@noinline
+fn try_in_arg(mut xs: [i64], err: string) -> unit | string {
+    f(mut xs, g(err)?)
 }
 
-fn try_in_arg_after_inner(mut xs: [i64]) -> unit | string {
-    f(mut xs, g_mut(mut xs)?)
+@noinline
+fn try_in_arg_after_inner(mut xs: [i64], err: string) -> unit | string {
+    f(mut xs, g_mut(mut xs, err)?)
 }
 
-fn try_in_index(mut xs: [i64]) -> unit | string {
-    f_elem(mut xs[g()?])
+@noinline
+fn try_in_index(mut xs: [i64], err: string) -> unit | string {
+    f_elem(mut xs[g(err)?])
 }
 
 fn main() {
-    let live = "done"
+    let seed = read_line() ?? "ok"
+    let z = seed.len() - 2
+    let err = seed + "-x"
+    let live = seed + "-done"
 
-    let mut a = [0, 0]
-    let _ = fail_after_write(mut a)
+    let mut a = [z, z]
+    let _ = fail_after_write(mut a, err)
     print(a) // [1, 0]
 
-    let mut b = [0, 0]
-    let _ = try_after_write(mut b)
+    let mut b = [z, z]
+    let _ = try_after_write(mut b, err)
     print(b) // [1, 0]
 
-    let mut c = [0, 0]
-    let _ = try_in_arg(mut c)
+    let mut c = [z, z]
+    let _ = try_in_arg(mut c, err)
     print(c) // [0, 0]
 
-    let mut d = [0, 0]
-    let _ = try_in_arg_after_inner(mut d)
+    let mut d = [z, z]
+    let _ = try_in_arg_after_inner(mut d, err)
     print(d) // [0, 2]
 
-    let mut e = [0, 0]
-    let _ = try_in_index(mut e)
+    let mut e = [z, z]
+    let _ = try_in_index(mut e, err)
     print(e) // [0, 0]
 
-    print(live) // done
+    print(live) // ok-done
 }

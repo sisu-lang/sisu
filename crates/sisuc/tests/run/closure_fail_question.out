@@ -1,6 +1,6 @@
-Err("closure-fail")
-Err("inner-err")
+Err("ok-closure-fail")
+Err("ok-inner-err")
 Ok(12)
 None
 18
-outer-live 3
+ok-live 3

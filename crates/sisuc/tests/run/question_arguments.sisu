@@ -1,17 +1,17 @@
 // `?` in a call argument releases earlier counted arguments on failure without running the callee.
-// GIVEN `consume(make_string(seed), n(ok)?)` where each helper prints its name
-// WHEN `n(ok)` fails and in a second run succeeds
-// THEN failure prints `make_string`, `n`, and `Err("boom")` without running `consume`, and
+// GIVEN `consume(make_string(tag, seed), n(ok, err)?)` where each helper prints its name
+// WHEN `n(ok, err)` fails and in a second run succeeds
+// THEN failure prints `make_string`, `n`, and `Err("ok-boom")` without running `consume`, and
 // success runs `consume` with the string and integer
 
-fn make_string(seed: i64) -> string {
+fn make_string(tag: string, seed: i64) -> string {
     print("make_string")
-    "made-{seed}"
+    "{tag}-made-{seed}"
 }
 
-fn n(ok: bool) -> i64 | string {
+fn n(ok: bool, err: string) -> i64 | string {
     print("n")
-    if ok { Ok(3) } else { Err("boom") }
+    if ok { Ok(3) } else { Err(err) }
 }
 
 fn consume(s: string, k: i64) -> i64 {
@@ -19,16 +19,19 @@ fn consume(s: string, k: i64) -> i64 {
     k
 }
 
-fn run(seed: i64, ok: bool) -> i64 | string {
-    let keep = "kept-{seed}"
-    let out = consume(make_string(seed), n(ok)?)
+fn run(tag: string, seed: i64, ok: bool) -> i64 | string {
+    let keep = "{tag}-kept-{seed}"
+    let out = consume(make_string(tag, seed), n(ok, tag + "-boom")?)
     print(keep)
     out
 }
 
 fn main() {
-    let live = "still-here"
-    print(run(1, false)) // Err("boom")
-    print(run(2, true)) // Ok(3)
-    print(live) // still-here
+    let seed = read_line() ?? "ok"
+    let is_ok = seed.len() > 0
+    let is_bad = seed.len() == 0
+    let live = seed + "-still-here"
+    print(run(seed, seed.len() - 1, is_bad)) // Err("ok-boom")
+    print(run(seed, seed.len(), is_ok)) // Ok(3)
+    print(live) // ok-still-here
 }
