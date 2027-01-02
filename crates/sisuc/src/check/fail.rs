@@ -384,9 +384,10 @@ impl Checker<'_> {
             }
             (ast::ExprKind::Call { callee, types, .. }, crate::types::Nominal::Struct(id)) => {
                 types.is_empty()
-                    && matches!(
-                        self.meaning(callee.name, names::Site::new(Position::Callee, false)),
-                        Resolved::Item(ItemId::Struct(got)) if got == id
+                    && self.is_target_head(
+                        callee.name,
+                        Position::Callee,
+                        crate::types::Nominal::Struct(id),
                     )
             }
             (ast::ExprKind::Block(block), _) => {
@@ -404,10 +405,57 @@ impl Checker<'_> {
                     ..
                 },
                 _,
-            ) => {
-                super::tail(then_block).is_some_and(|t| self.is_target_err_ctor(t, target_err))
-                    && super::tail(else_block)
-                        .is_some_and(|t| self.is_target_err_ctor(t, target_err))
+            ) => self.all_ctor_branches(
+                [then_block, else_block]
+                    .into_iter()
+                    .map(Self::block_last_expr),
+                target_err,
+            ),
+            (ast::ExprKind::Match { arms, .. }, _) => {
+                self.all_ctor_branches(arms.iter().map(|arm| Some(&arm.body)), target_err)
+            }
+            _ => false,
+        }
+    }
+
+    fn all_ctor_branches<'a>(
+        &self,
+        branches: impl IntoIterator<Item = Option<&'a ast::Expr>>,
+        target_err: Type,
+    ) -> bool {
+        let mut saw_ctor = false;
+        for branch in branches {
+            let Some(expr) = branch else {
+                return false;
+            };
+            if self.is_target_err_ctor(expr, target_err) {
+                saw_ctor = true;
+            } else if !Self::diverges_expr(expr) {
+                return false;
+            }
+        }
+        saw_ctor
+    }
+
+    fn block_last_expr(block: &ast::Block) -> Option<&ast::Expr> {
+        match block.stmts.last() {
+            Some(ast::Stmt {
+                kind: ast::StmtKind::Expr(e),
+                ..
+            }) => Some(e),
+            _ => None,
+        }
+    }
+
+    fn diverges_expr(expr: &ast::Expr) -> bool {
+        match &expr.kind {
+            ast::ExprKind::Fail { .. }
+            | ast::ExprKind::Return { .. }
+            | ast::ExprKind::Break { .. }
+            | ast::ExprKind::Continue { .. }
+            | ast::ExprKind::Todo { .. } => true,
+            ast::ExprKind::Block(block) => {
+                Self::block_last_expr(block).is_some_and(Self::diverges_expr)
             }
             _ => false,
         }
@@ -417,11 +465,20 @@ impl Checker<'_> {
         matches!(
             &base.kind,
             ast::ExprKind::Name(name)
-                if matches!(
-                    self.meaning(*name, names::Site::new(pos, false)),
-                    Resolved::Item(ItemId::Enum(got)) if got == id
-                )
+                if self.is_target_head(*name, pos, crate::types::Nominal::Enum(id))
         )
+    }
+
+    fn is_target_head(&self, name: Symbol, pos: Position, want: crate::types::Nominal) -> bool {
+        match self.meaning(name, names::Site::new(pos, false)) {
+            Resolved::Item(ItemId::Enum(got)) => want == crate::types::Nominal::Enum(got),
+            Resolved::Item(ItemId::Struct(got)) => want == crate::types::Nominal::Struct(got),
+            Resolved::Item(ItemId::Alias(_)) => matches!(
+                self.alias_type(name).and_then(crate::types::nominal),
+                Some((got, _)) if got == want
+            ),
+            _ => false,
+        }
     }
 
     /// Builds the `NoConversion` help according to the diagnostics table priority order.
