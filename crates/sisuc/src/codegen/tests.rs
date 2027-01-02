@@ -10686,8 +10686,8 @@ fn main() {
     assert_no_indirect_calls(body);
 }
 
-/// Summing an array through a generic `Iterable` bound must lower without struct `phi` nodes,
-/// bounds-check panics, or un-unrolled loop bodies at `-O2`.
+/// Summing an array through a generic `Iterable` bound removes struct `phi` nodes and
+/// bounds-check panics at `-O2`, and unrolls on x86-64.
 #[test]
 fn iterable_sum_should_eliminate_bounds_checks_and_struct_phis_at_o2() {
     let src = "\
@@ -10713,10 +10713,20 @@ fn main() {
     let body = function_body(&ir, "@main(");
     assert_eq!(struct_phi_count(main), 0, "{body}");
     assert!(!body.contains("call void @sisu_panic_bounds("), "{body}");
-    assert!(
-        body.matches("@llvm.sadd.with.overflow.i64(").count() >= 2,
-        "sum loop should unroll at least 2x:\n{body}"
-    );
+    let sadd_count = body.matches("@llvm.sadd.with.overflow.i64(").count();
+    if cfg!(target_arch = "x86_64") {
+        // LLVM enables partial unrolling for `generic` on x86-64, but leaves `UP.Partial` false
+        // for `generic` on AArch64.
+        assert!(
+            sadd_count >= 2,
+            "sum loop should unroll at least 2x on x86-64:\n{body}"
+        );
+    } else {
+        assert!(
+            sadd_count >= 1,
+            "sum loop should keep checked addition:\n{body}"
+        );
+    }
 }
 
 /// GIVEN a tail-recursive function that swaps two small structs across a self-loop
