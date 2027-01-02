@@ -315,15 +315,16 @@ fn output_with_stdin(command: &mut Command, stdin: &[u8]) -> Output {
 }
 
 /// The output test of a `tests/run` case. It builds a plain and an `-O2` build on mimalloc, the
-/// default allocator. They differ, exit 0 and agree on stdout and on stderr. That stdout is then
+/// default allocator. They differ, exit with `// exit:` (default 0) and agree on stdout and on
+/// stderr. That stdout is then
 /// `<name>.out`. It builds into `case_dir`. The checks run in this order:
 /// 1. On Linux, both builds link mimalloc. On macOS a symbol name has a leading `_`, so this check
 ///    does not run there.
 /// 2. The `-O2` build is not identical to the plain build.
 /// 3. Each `// o2-calls:` and `// o2-indirect-calls:` marker in the case holds in the `-O2` IR (see
 ///    `O2_CALLS` and `O2_INDIRECT_CALLS`).
-/// 4. The plain build runs, then the `-O2` build. Each exits 0. Its stderr is empty, unless
-///    `<name>.err` exists.
+/// 4. The plain build runs, then the `-O2` build. Each exits with `// exit:` (default 0). Its
+///    stderr is empty, unless `<name>.err` exists.
 /// 5. The two builds agree on stdout and on stderr.
 /// 6. Stdout is `<name>.out`, and stderr is `<name>.err` when that file exists. With `bless`,
 ///    rewrites those files instead. This step is last, so a failed check writes nothing.
@@ -370,7 +371,8 @@ pub(crate) fn run(path: &Path, bless: bool) {
     expect_files(&files, bless);
 }
 
-/// The memory test of a `tests/run` case. Each run exits 0. Each run but the Valgrind run
+/// The memory test of a `tests/run` case. Each run exits with `// exit:` (default 0). Each run but
+/// the Valgrind run
 /// prints `<name>.out` on stdout, and `<name>.err` or nothing on stderr.
 ///
 /// On Linux, the checks run in this order:
