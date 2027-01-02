@@ -3,3 +3,8 @@
 # LLVM is never used. An LLVM_SYS_231_PREFIX already set in the shell wins.
 [env]
 LLVM_SYS_231_PREFIX = { value = ".llvm/23", relative = true }
+
+# Link the static MSVC CRT (/MT) across the workspace so LLVM, sisu.exe,
+# sisu_runtime_mimalloc.lib, and compiled programs share one CRT.
+[target.x86_64-pc-windows-msvc]
+rustflags = ["-C", "target-feature=+crt-static"]

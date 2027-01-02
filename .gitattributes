@@ -1,1 +1,11 @@
+# Normalize text files to LF on checkout so shell scripts and fixtures keep LF on Windows.
+* text=auto eol=lf
+
+# Keep Rust hunk headers for git diff and slow_tests.py.
 *.rs diff=rust
+
+# Keep intentional CRLF bytes in raw test fixtures.
+crates/sisuc/tests/run/printing.err -text
+crates/sisuc/tests/run/printing.out -text
+crates/sisuc/tests/run/read_line.in -text
+crates/sisuc/tests/run/wc.in -text
