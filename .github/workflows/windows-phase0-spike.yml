@@ -1,0 +1,632 @@
+name: Windows Phase 0 Spike
+
+on:
+  push:
+    branches: [spike/windows-phase0-link]
+
+permissions:
+  contents: read
+
+jobs:
+  probe-runtime-libs:
+    name: Probe runtime libs and gitattributes
+    runs-on: windows-2025
+    timeout-minutes: 20
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions-rust-lang/setup-rust-toolchain@3f76200202540b8520e0c156f4476e06c333d410 # v2.0.2
+      - name: Set static CRT RUSTFLAGS
+        run: |
+          "RUSTFLAGS=-D warnings -C target-feature=+crt-static" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+
+      - name: Verify .gitattributes line endings on Windows checkout
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $lfBytes = [System.IO.File]::ReadAllBytes("scripts/install-llvm.sh")
+          $hasCrLf = $false
+          for ($i = 0; $i -lt $lfBytes.Length - 1; $i++) {
+            if ($lfBytes[$i] -eq 13 -and $lfBytes[$i + 1] -eq 10) { $hasCrLf = $true; break }
+          }
+          if ($hasCrLf) { throw "scripts/install-llvm.sh has CRLF on Windows checkout" }
+          Write-Host "OK: scripts/install-llvm.sh is LF-only"
+
+          foreach ($f in @(
+            "crates/sisuc/tests/run/printing.err",
+            "crates/sisuc/tests/run/printing.out",
+            "crates/sisuc/tests/run/read_line.in",
+            "crates/sisuc/tests/run/wc.in"
+          )) {
+            $b = [System.IO.File]::ReadAllBytes($f)
+            $found = $false
+            for ($i = 0; $i -lt $b.Length - 1; $i++) {
+              if ($b[$i] -eq 13 -and $b[$i + 1] -eq 10) { $found = $true; break }
+            }
+            if (-not $found) { throw "$f lost CRLF bytes on Windows checkout" }
+            Write-Host "OK: $f kept CRLF bytes"
+          }
+
+      - name: Probe native-static-libs and /MT directives for no_std mimalloc staticlib
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
+          $vsPath = & $vswhere -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+          cmd /c "`"$vsPath\Common7\Tools\VsDevCmd.bat`" -arch=amd64 -host_arch=amd64 && set" | ForEach-Object {
+            if ($_ -match '^([^=]+)=(.*)$') {
+              [System.Environment]::SetEnvironmentVariable($matches[1], $matches[2], 'Process')
+            }
+          }
+
+          $probe = Join-Path $env:RUNNER_TEMP "rt-probe"
+          New-Item -ItemType Directory -Force -Path (Join-Path $probe "src") | Out-Null
+
+          @'
+          [package]
+          name = "rt-probe"
+          version = "0.1.0"
+          edition = "2024"
+
+          [lib]
+          crate-type = ["staticlib"]
+
+          [dependencies]
+          mimalloc = "=3.7.3"
+          psm = "=0.1.32"
+          libc = "=0.2.192"
+
+          [profile.release]
+          panic = "abort"
+          lto = "thin"
+          codegen-units = 1
+          '@ | Set-Content -Path (Join-Path $probe "Cargo.toml") -Encoding ascii
+
+          @'
+          #![no_std]
+          use mimalloc::MiMalloc;
+
+          #[global_allocator]
+          static GLOBAL: MiMalloc = MiMalloc;
+
+          #[panic_handler]
+          fn panic(_info: &core::panic::PanicInfo<'_>) -> ! {
+              loop {}
+          }
+
+          #[unsafe(no_mangle)]
+          extern "C" fn rust_eh_personality() -> ! {
+              loop {}
+          }
+
+          unsafe extern "C" {
+              fn mi_malloc(size: usize) -> *mut u8;
+              fn mi_free(ptr: *mut u8);
+          }
+
+          #[unsafe(no_mangle)]
+          pub extern "C" fn sisu_alloc_fast(size: usize) -> *mut u8 {
+              unsafe { mi_malloc(size) }
+          }
+
+          #[unsafe(no_mangle)]
+          pub unsafe extern "C" fn sisu_free_fast(ptr: *mut u8) {
+              unsafe { mi_free(ptr) }
+          }
+
+          #[unsafe(no_mangle)]
+          pub extern "C" fn sisu_stack_probe() -> usize {
+              psm::stack_pointer() as usize
+          }
+          '@ | Set-Content -Path (Join-Path $probe "src/lib.rs") -Encoding ascii
+
+          Write-Host "=== Case A: explicit RUSTFLAGS=$env:RUSTFLAGS ==="
+          cargo rustc --manifest-path (Join-Path $probe "Cargo.toml") --release -- --print=native-static-libs
+          if ($LASTEXITCODE -ne 0) { throw "rt-probe build failed" }
+
+          Write-Host "=== Case B: .cargo/config.toml (RUSTFLAGS unset, run from repo root) ==="
+          $saved = $env:RUSTFLAGS
+          Remove-Item Env:RUSTFLAGS
+          $dirOut = Join-Path $env:RUNNER_TEMP "rt-probe-cfg"
+          cargo rustc --manifest-path (Join-Path $probe "Cargo.toml") --target-dir $dirOut --release -- --print=native-static-libs
+          $cfgExit = $LASTEXITCODE
+          $env:RUSTFLAGS = $saved
+          if ($cfgExit -ne 0) { throw "rt-probe build via .cargo/config.toml failed" }
+
+          Write-Host "=== dumpbin /directives on rt_probe.lib ==="
+          $libPath = Join-Path $probe "target/release/rt_probe.lib"
+          $directives = & dumpbin /directives $libPath
+          $mdHits = $directives | Select-String -Pattern 'MD_Dynamic|MSVCRT' -CaseSensitive:$false
+          $mtHits = $directives | Select-String -Pattern 'MT_Static|LIBCMT' -CaseSensitive:$false
+          $defaultLibs = $directives | Select-String -Pattern 'DEFAULTLIB:' | ForEach-Object { $_.Line.Trim() } | Sort-Object -Unique
+          Write-Host "Unique DEFAULTLIB directives:"
+          $defaultLibs | ForEach-Object { Write-Host "  $_" }
+          Write-Host "MT hits count: $($mtHits.Count)"
+          Write-Host "MD hits count: $($mdHits.Count)"
+          if ($mdHits.Count -gt 0) {
+            $mdHits | Select-Object -First 20 | ForEach-Object { Write-Host "  MD: $($_.Line)" }
+            throw "Found /MD directives in rt_probe.lib"
+          }
+
+      - name: Probe find-msvc-tools link.exe discovery
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $probe = Join-Path $env:RUNNER_TEMP "msvc-probe"
+          New-Item -ItemType Directory -Force -Path (Join-Path $probe "src") | Out-Null
+
+          @'
+          [package]
+          name = "msvc-probe"
+          version = "0.1.0"
+          edition = "2024"
+
+          [dependencies]
+          find-msvc-tools = "=0.1.14"
+          '@ | Set-Content -Path (Join-Path $probe "Cargo.toml") -Encoding ascii
+
+          @'
+          fn main() {
+              let tool = find_msvc_tools::find_tool("x86_64-pc-windows-msvc", "link.exe")
+                  .expect("find_msvc_tools should discover link.exe on windows-2025");
+              println!("link.exe path: {}", tool.path().display());
+              for (k, v) in tool.env() {
+                  if k.eq_ignore_ascii_case("LIB") || k.eq_ignore_ascii_case("PATH") {
+                      println!("env {} = {}", k.to_string_lossy(), v.to_string_lossy());
+                  }
+              }
+          }
+          '@ | Set-Content -Path (Join-Path $probe "src/main.rs") -Encoding ascii
+
+          cargo run --manifest-path (Join-Path $probe "Cargo.toml")
+          if ($LASTEXITCODE -ne 0) { throw "msvc-probe failed" }
+
+  probe-official-llvm:
+    name: Probe official LLVM 23.1.5 Windows archive
+    runs-on: windows-2025
+    timeout-minutes: 25
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions-rust-lang/setup-rust-toolchain@3f76200202540b8520e0c156f4476e06c333d410 # v2.0.2
+      - name: Set static CRT RUSTFLAGS
+        run: |
+          "RUSTFLAGS=-D warnings -C target-feature=+crt-static" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+
+      - name: Download and inspect official LLVM 23.1.5 archive
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
+          $vsPath = & $vswhere -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+          cmd /c "`"$vsPath\Common7\Tools\VsDevCmd.bat`" -arch=amd64 -host_arch=amd64 && set" | ForEach-Object {
+            if ($_ -match '^([^=]+)=(.*)$') {
+              [System.Environment]::SetEnvironmentVariable($matches[1], $matches[2], 'Process')
+            }
+          }
+
+          $url = "https://github.com/llvm/llvm-project/releases/download/llvmorg-23.1.5/clang+llvm-23.1.5-x86_64-pc-windows-msvc.tar.zst"
+          $archive = Join-Path $env:RUNNER_TEMP "official-llvm.tar.zst"
+          $dest = Join-Path $env:RUNNER_TEMP "official-llvm"
+          New-Item -ItemType Directory -Force -Path $dest | Out-Null
+
+          Write-Host "Downloading $url"
+          curl.exe --fail --location --retry 3 --no-progress-meter --output $archive $url
+          if ($LASTEXITCODE -ne 0) { throw "curl download failed" }
+          $hash = (Get-FileHash -Algorithm SHA256 $archive).Hash
+          Write-Host "Archive SHA-256: $hash, Size: $([math]::Round((Get-Item $archive).Length / 1MB, 1)) MB"
+
+          $top = "clang+llvm-23.1.5-x86_64-pc-windows-msvc"
+          & tar.exe -xf $archive -C $dest --strip-components=1 `
+            "$top/bin/llvm-config.exe" `
+            "$top/include/llvm" `
+            "$top/include/llvm-c" `
+            "$top/lib/*.lib"
+          if ($LASTEXITCODE -ne 0) { throw "tar extract failed" }
+          Remove-Item -Force $archive
+
+          $cfg = Join-Path $dest "bin/llvm-config.exe"
+          Write-Host "=== llvm-config --version ==="
+          & $cfg --version
+          Write-Host "=== llvm-config --system-libs --link-static ==="
+          & $cfg --system-libs --link-static
+          Write-Host "=== llvm-config --cxxflags ==="
+          & $cfg --cxxflags
+          Write-Host "=== llvm-config --ldflags ==="
+          & $cfg --ldflags
+          Write-Host "=== llvm-config --libnames --link-static (first 500 chars) ==="
+          $libnames = (& $cfg --libnames --link-static) -join " "
+          Write-Host $libnames.Substring(0, [Math]::Min(500, $libnames.Length))
+
+          Write-Host "=== dumpbin /directives on LLVMSupport.lib ==="
+          $sup = Join-Path $dest "lib/LLVMSupport.lib"
+          $dirs = & dumpbin /directives $sup
+          $dirs | Select-String -Pattern 'RuntimeLibrary|DEFAULTLIB|INCLUDE|rpmalloc|malloc|zstd|xml' -CaseSensitive:$false |
+            ForEach-Object { $_.Line.Trim() } | Sort-Object -Unique |
+            ForEach-Object { Write-Host "  $_" }
+
+          "OFFICIAL_LLVM_DIR=$dest" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+
+      - name: Attempt inkwell + mimalloc + stacker link against official LLVM
+        continue-on-error: true
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $env:LLVM_SYS_231_PREFIX = $env:OFFICIAL_LLVM_DIR
+          $spike = Join-Path $env:RUNNER_TEMP "official-spike"
+          New-Item -ItemType Directory -Force -Path (Join-Path $spike "src") | Out-Null
+
+          @'
+          [package]
+          name = "official-spike"
+          version = "0.1.0"
+          edition = "2024"
+
+          [dependencies]
+          inkwell = { version = "=0.11.0", default-features = false, features = ["llvm23-1", "target-x86", "target-aarch64"] }
+          mimalloc = "=3.7.3"
+          stacker = "=0.1.25"
+          '@ | Set-Content -Path (Join-Path $spike "Cargo.toml") -Encoding ascii
+
+          @'
+          use inkwell::context::Context;
+          use inkwell::targets::{InitializationConfig, Target};
+          use mimalloc::MiMalloc;
+
+          #[global_allocator]
+          static GLOBAL: MiMalloc = MiMalloc;
+
+          fn main() {
+              let grew = stacker::maybe_grow(64 * 1024, 1024 * 1024, || 7 * 6);
+              assert_eq!(grew, 42);
+              Target::initialize_native(&InitializationConfig::default())
+                  .expect("native target should initialize");
+              let ctx = Context::create();
+              let module = ctx.create_module("spike");
+              println!("official LLVM spike OK: {}", module.get_name().to_str().unwrap_or(""));
+          }
+          '@ | Set-Content -Path (Join-Path $spike "src/main.rs") -Encoding ascii
+
+          cargo run --manifest-path (Join-Path $spike "Cargo.toml")
+          if ($LASTEXITCODE -ne 0) { throw "official LLVM link or run failed as expected" }
+
+  probe-slim-llvm:
+    name: Build slim /MT LLVM 23.1.5 and run full link spike
+    runs-on: windows-2025
+    timeout-minutes: 120
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions-rust-lang/setup-rust-toolchain@3f76200202540b8520e0c156f4476e06c333d410 # v2.0.2
+      - name: Set static CRT RUSTFLAGS
+        run: |
+          "RUSTFLAGS=-D warnings -C target-feature=+crt-static" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+
+      - name: Build slim /MT LLVM 23.1.5 (X86;AArch64)
+        run: |
+          $ErrorActionPreference = 'Stop'
+          Get-PSDrive -PSProvider FileSystem | Format-Table Name, Used, Free -AutoSize
+
+          $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
+          $vsPath = & $vswhere -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+          cmd /c "`"$vsPath\Common7\Tools\VsDevCmd.bat`" -arch=amd64 -host_arch=amd64 && set" | ForEach-Object {
+            if ($_ -match '^([^=]+)=(.*)$') {
+              [System.Environment]::SetEnvironmentVariable($matches[1], $matches[2], 'Process')
+            }
+          }
+
+          Write-Host "Tool versions:"
+          & cl 2>&1 | Select-Object -First 1
+          & cmake --version | Select-Object -First 1
+          & ninja --version
+
+          $srcUrl = "https://github.com/llvm/llvm-project/releases/download/llvmorg-23.1.5/llvm-project-23.1.5.src.tar.xz"
+          $srcArchive = Join-Path $env:RUNNER_TEMP "llvm-src.tar.xz"
+          $srcRoot = Join-Path $env:RUNNER_TEMP "llvm-src"
+          $buildDir = Join-Path $env:RUNNER_TEMP "llvm-build"
+          $installDir = Join-Path $env:RUNNER_TEMP "llvm-23-slim"
+          New-Item -ItemType Directory -Force -Path $srcRoot, $installDir | Out-Null
+
+          $t0 = Get-Date
+          curl.exe --fail --location --retry 3 --no-progress-meter --output $srcArchive $srcUrl
+          if ($LASTEXITCODE -ne 0) { throw "source download failed" }
+          $srcHash = (Get-FileHash -Algorithm SHA256 $srcArchive).Hash
+          Write-Host "Source SHA-256: $srcHash"
+
+          $top = "llvm-project-23.1.5.src"
+          & tar.exe -xf $srcArchive -C $srcRoot --strip-components=1 `
+            "$top/llvm" "$top/cmake" "$top/third-party"
+          if ($LASTEXITCODE -ne 0) { throw "source extract failed" }
+          Remove-Item -Force $srcArchive
+          $tExtract = (Get-Date) - $t0
+          Write-Host "Download + extract elapsed: $([math]::Round($tExtract.TotalSeconds, 1))s"
+
+          $tCfg0 = Get-Date
+          & cmake -S (Join-Path $srcRoot "llvm") -B $buildDir -G Ninja `
+            -DCMAKE_BUILD_TYPE=Release `
+            "-DCMAKE_INSTALL_PREFIX=$installDir" `
+            -DCMAKE_MSVC_RUNTIME_LIBRARY=MultiThreaded `
+            "-DLLVM_TARGETS_TO_BUILD=X86;AArch64" `
+            -DLLVM_ENABLE_ZLIB=OFF `
+            -DLLVM_ENABLE_ZSTD=OFF `
+            -DLLVM_ENABLE_LIBXML2=OFF `
+            -DLLVM_ENABLE_RPMALLOC=OFF `
+            -DLLVM_ENABLE_TERMINFO=OFF `
+            -DLLVM_ENABLE_DIA_SDK=OFF `
+            -DLLVM_ENABLE_ASSERTIONS=OFF `
+            -DLLVM_ENABLE_BINDINGS=OFF `
+            -DLLVM_ENABLE_OCAMLDOC=OFF `
+            -DLLVM_ENABLE_Z3_SOLVER=OFF `
+            -DLLVM_INCLUDE_BENCHMARKS=OFF `
+            -DLLVM_INCLUDE_TESTS=OFF `
+            -DLLVM_INCLUDE_EXAMPLES=OFF `
+            -DLLVM_INCLUDE_DOCS=OFF `
+            -DLLVM_BUILD_UTILS=OFF `
+            -DLLVM_BUILD_TOOLS=ON
+          if ($LASTEXITCODE -ne 0) { throw "cmake configure failed" }
+          $tCfg = (Get-Date) - $tCfg0
+          Write-Host "CMake configure elapsed: $([math]::Round($tCfg.TotalSeconds, 1))s"
+
+          $tBuild0 = Get-Date
+          & cmake --build $buildDir --target install-llvm-config install-llvm-headers install-llvm-libraries
+          if ($LASTEXITCODE -ne 0) { throw "cmake build/install failed" }
+          $tBuild = (Get-Date) - $tBuild0
+          Write-Host "CMake build + install elapsed: $([math]::Round($tBuild.TotalMinutes, 2)) min"
+
+          Remove-Item -Recurse -Force $buildDir, $srcRoot
+
+          $bytes = (Get-ChildItem -Recurse -File $installDir | Measure-Object -Property Length -Sum).Sum
+          Write-Host "Installed slim LLVM size: $([math]::Round($bytes / 1MB, 1)) MB"
+
+          $zstPath = Join-Path $env:RUNNER_TEMP "llvm-23.1.5-windows-x64-slim.tar.zst"
+          & tar.exe --zstd -cf $zstPath -C $installDir bin include lib
+          if ($LASTEXITCODE -eq 0) {
+            Write-Host "Compressed .tar.zst size: $([math]::Round((Get-Item $zstPath).Length / 1MB, 1)) MB"
+            Remove-Item -Force $zstPath
+          }
+
+          $cfg = Join-Path $installDir "bin/llvm-config.exe"
+          Write-Host "=== slim llvm-config --version ==="
+          & $cfg --version
+          Write-Host "=== slim llvm-config --system-libs --link-static ==="
+          & $cfg --system-libs --link-static
+          Write-Host "=== slim llvm-config --libnames --link-static ==="
+          & $cfg --libnames --link-static
+
+          Write-Host "=== dumpbin /directives on slim LLVMSupport.lib ==="
+          $sup = Join-Path $installDir "lib/LLVMSupport.lib"
+          $dirs = & dumpbin /directives $sup
+          $dirs | Select-String -Pattern 'RuntimeLibrary|DEFAULTLIB|INCLUDE|rpmalloc|malloc|zstd|xml' -CaseSensitive:$false |
+            ForEach-Object { $_.Line.Trim() } | Sort-Object -Unique |
+            ForEach-Object { Write-Host "  $_" }
+          $bad = $dirs | Select-String -Pattern 'MD_Dynamic|MSVCRT|rpmalloc' -CaseSensitive:$false
+          if ($bad.Count -gt 0) { throw "Unexpected /MD or rpmalloc directive in slim LLVMSupport.lib" }
+
+          "SLIM_LLVM_DIR=$installDir" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+
+      - name: Build and run end-to-end inkwell + mimalloc + stacker + link.exe spike
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
+          $vsPath = & $vswhere -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+          cmd /c "`"$vsPath\Common7\Tools\VsDevCmd.bat`" -arch=amd64 -host_arch=amd64 && set" | ForEach-Object {
+            if ($_ -match '^([^=]+)=(.*)$') {
+              [System.Environment]::SetEnvironmentVariable($matches[1], $matches[2], 'Process')
+            }
+          }
+
+          # Build the minimal no_std mimalloc staticlib first and capture native-static-libs.
+          $rtDir = Join-Path $env:RUNNER_TEMP "rt-probe"
+          New-Item -ItemType Directory -Force -Path (Join-Path $rtDir "src") | Out-Null
+          @'
+          [package]
+          name = "rt-probe"
+          version = "0.1.0"
+          edition = "2024"
+
+          [lib]
+          crate-type = ["staticlib"]
+
+          [dependencies]
+          mimalloc = "=3.7.3"
+          psm = "=0.1.32"
+          libc = "=0.2.192"
+
+          [profile.release]
+          panic = "abort"
+          lto = "thin"
+          codegen-units = 1
+          '@ | Set-Content -Path (Join-Path $rtDir "Cargo.toml") -Encoding ascii
+
+          @'
+          #![no_std]
+          use mimalloc::MiMalloc;
+
+          #[global_allocator]
+          static GLOBAL: MiMalloc = MiMalloc;
+
+          #[panic_handler]
+          fn panic(_info: &core::panic::PanicInfo<'_>) -> ! {
+              loop {}
+          }
+
+          #[unsafe(no_mangle)]
+          extern "C" fn rust_eh_personality() -> ! {
+              loop {}
+          }
+
+          unsafe extern "C" {
+              fn mi_malloc(size: usize) -> *mut u8;
+              fn mi_free(ptr: *mut u8);
+          }
+
+          #[unsafe(no_mangle)]
+          pub extern "C" fn sisu_alloc_fast(size: usize) -> *mut u8 {
+              unsafe { mi_malloc(size) }
+          }
+
+          #[unsafe(no_mangle)]
+          pub unsafe extern "C" fn sisu_free_fast(ptr: *mut u8) {
+              unsafe { mi_free(ptr) }
+          }
+          '@ | Set-Content -Path (Join-Path $rtDir "src/lib.rs") -Encoding ascii
+
+          $rtOut = cargo rustc --manifest-path (Join-Path $rtDir "Cargo.toml") --release -- --print=native-static-libs 2>&1
+          if ($LASTEXITCODE -ne 0) { $rtOut | Write-Host; throw "rt-probe build failed" }
+          $nativeLine = ($rtOut | Select-String -Pattern 'native-static-libs:' | Select-Object -First 1).Line
+          Write-Host "Captured: $nativeLine"
+          $nativeLibs = ($nativeLine -replace '^.*native-static-libs:\s*', '').Trim()
+          $rtLib = Join-Path $rtDir "target/release/rt_probe.lib"
+
+          # Build and run the spike compiler binary against slim LLVM 23.1.5.
+          $env:LLVM_SYS_231_PREFIX = $env:SLIM_LLVM_DIR
+          $spike = Join-Path $env:RUNNER_TEMP "slim-spike"
+          New-Item -ItemType Directory -Force -Path (Join-Path $spike "src") | Out-Null
+
+          @'
+          [package]
+          name = "slim-spike"
+          version = "0.1.0"
+          edition = "2024"
+
+          [dependencies]
+          find-msvc-tools = "=0.1.14"
+          inkwell = { version = "=0.11.0", default-features = false, features = ["llvm23-1", "target-x86", "target-aarch64"] }
+          mimalloc = "=3.7.3"
+          stacker = "=0.1.25"
+          '@ | Set-Content -Path (Join-Path $spike "Cargo.toml") -Encoding ascii
+
+          @'
+          use inkwell::OptimizationLevel;
+          use inkwell::context::Context;
+          use inkwell::targets::{CodeModel, FileType, InitializationConfig, RelocMode, Target, TargetMachine};
+          use mimalloc::MiMalloc;
+          use std::path::PathBuf;
+          use std::process::Command;
+
+          #[global_allocator]
+          static GLOBAL: MiMalloc = MiMalloc;
+
+          fn main() {
+              let rt_lib = std::env::args().nth(1).expect("arg 1 should be rt_probe.lib");
+              let native_libs = std::env::args().nth(2).expect("arg 2 should be native libs");
+              let out_dir = PathBuf::from(std::env::args().nth(3).expect("arg 3 should be out dir"));
+
+              let grew = stacker::maybe_grow(64 * 1024, 1024 * 1024, || 7 * 6);
+              assert_eq!(grew, 42);
+
+              Target::initialize_native(&InitializationConfig::default())
+                  .expect("native target should initialize");
+              let triple = TargetMachine::get_default_triple();
+              let target = Target::from_triple(&triple).expect("target should resolve");
+              let machine = target
+                  .create_target_machine(
+                      &triple,
+                      "generic",
+                      "",
+                      OptimizationLevel::Default,
+                      RelocMode::PIC,
+                      CodeModel::Default,
+                  )
+                  .expect("target machine should build");
+
+              let ctx = Context::create();
+              let module = ctx.create_module("sisu_spike");
+              let i32_ty = ctx.i32_type();
+              let i64_ty = ctx.i64_type();
+              let f64_ty = ctx.f64_type();
+              let ptr_ty = ctx.ptr_type(inkwell::AddressSpace::default());
+
+              let hypot_fn = module.add_function("_hypot", f64_ty.fn_type(&[f64_ty.into(), f64_ty.into()], false), None);
+              let alloc_fn = module.add_function("sisu_alloc_fast", ptr_ty.fn_type(&[i64_ty.into()], false), None);
+              let free_fn = module.add_function("sisu_free_fast", ctx.void_type().fn_type(&[ptr_ty.into()], false), None);
+
+              let main_fn = module.add_function("main", i32_ty.fn_type(&[], false), None);
+              let entry = ctx.append_basic_block(main_fn, "entry");
+              let builder = ctx.create_builder();
+              builder.position_at_end(entry);
+
+              let ptr = builder
+                  .build_call(alloc_fn, &[i64_ty.const_int(32, false).into()], "p")
+                  .expect("alloc call should build")
+                  .try_as_basic_value()
+                  .basic()
+                  .expect("alloc should return ptr");
+              builder
+                  .build_call(free_fn, &[ptr.into()], "")
+                  .expect("free call should build");
+
+              let h = builder
+                  .build_call(
+                      hypot_fn,
+                      &[f64_ty.const_float(3.0).into(), f64_ty.const_float(4.0).into()],
+                      "h",
+                  )
+                  .expect("hypot call should build")
+                  .try_as_basic_value()
+                  .basic()
+                  .expect("hypot should return f64")
+                  .into_float_value();
+              let hi = builder
+                  .build_float_to_signed_int(h, i32_ty, "hi")
+                  .expect("fptosi should build");
+              let code = builder
+                  .build_int_add(hi, i32_ty.const_int(37, false), "code")
+                  .expect("add should build");
+              builder.build_return(Some(&code)).expect("ret should build");
+
+              let obj_path = out_dir.join("prog.obj");
+              let exe_path = out_dir.join("prog.exe");
+              machine
+                  .write_to_file(&module, FileType::Object, &obj_path)
+                  .expect("object emission should succeed");
+
+              let mut cmd = find_msvc_tools::find("x86_64-pc-windows-msvc", "link.exe")
+                  .expect("find_msvc_tools should find link.exe");
+              cmd.arg("/NOLOGO")
+                  .arg("/STACK:8388608")
+                  .arg("/SUBSYSTEM:CONSOLE")
+                  .arg("/OPT:REF")
+                  .arg("/DEBUG:NONE")
+                  .arg(format!("/OUT:{}", exe_path.display()))
+                  .arg(&obj_path)
+                  .arg(&rt_lib)
+                  .arg("libcmt.lib")
+                  .arg("libucrt.lib")
+                  .arg("libvcruntime.lib");
+              for lib in native_libs.split_whitespace() {
+                  cmd.arg(lib);
+              }
+              println!("Linking with: {cmd:?}");
+              let status = cmd.status().expect("link.exe should run");
+              assert!(status.success(), "link.exe failed with {status}");
+
+              let run_status = Command::new(&exe_path).status().expect("prog.exe should run");
+              println!("prog.exe exit code: {:?}", run_status.code());
+              assert_eq!(run_status.code(), Some(42), "prog.exe should return 42");
+          }
+          '@ | Set-Content -Path (Join-Path $spike "src/main.rs") -Encoding ascii
+
+          $outDir = Join-Path $env:RUNNER_TEMP "spike-out"
+          New-Item -ItemType Directory -Force -Path $outDir | Out-Null
+
+          cargo build --release --manifest-path (Join-Path $spike "Cargo.toml")
+          if ($LASTEXITCODE -ne 0) { throw "slim-spike build failed" }
+
+          $spikeExe = Join-Path $spike "target/release/slim-spike.exe"
+          & $spikeExe $rtLib $nativeLibs $outDir
+          if ($LASTEXITCODE -ne 0) { throw "slim-spike run failed" }
+
+          $progExe = Join-Path $outDir "prog.exe"
+          Write-Host "=== dumpbin /dependents on slim-spike.exe ==="
+          & dumpbin /dependents $spikeExe
+          Write-Host "=== dumpbin /dependents on prog.exe ==="
+          & dumpbin /dependents $progExe
+          Write-Host "prog.exe size: $((Get-Item $progExe).Length) bytes"
