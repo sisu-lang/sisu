@@ -4,8 +4,8 @@ use alloc::borrow::Cow;
 use alloc::vec::Vec;
 
 use crate::os::{self, OsError};
+use crate::repair::repair;
 use crate::sync::SpinLock;
-use crate::text::repair;
 
 /// Buffered byte reader interface used by [`Lines`].
 pub(crate) trait BufReadBytes {

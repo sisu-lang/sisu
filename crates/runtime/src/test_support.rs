@@ -27,9 +27,6 @@ static ASSERT_COUNT: AtomicU64 = AtomicU64::new(0);
 /// Exclusive NUL-terminated report file path configured by `--sisu-report-file`, if any.
 static REPORT_PATH: SpinLock<Option<CString>> = SpinLock::new(None);
 
-/// Hook installed by `sisu_test_init` so normal binaries do not link `encode_report` or `alloc`.
-static REPORT_HOOK: SpinLock<Option<for<'a> fn(core::fmt::Arguments<'a>)>> = SpinLock::new(None);
-
 /// Reads argument `index` from C `argv` after checking bounds and null pointers.
 ///
 /// # Safety
@@ -132,7 +129,7 @@ fn encode_report(assert_count: u64, panic_bytes: &[u8], cov_bytes: &[u8]) -> Vec
 
 /// Writes the binary test report with `panic_bytes` to the configured report path, if any.
 pub(crate) fn finish_report(panic_bytes: &[u8]) {
-    *REPORT_HOOK.lock() = None;
+    crate::set_report_hook(None);
     let path = REPORT_PATH.lock().take();
     let cov_ptr = COV_PTR.swap(core::ptr::null_mut(), Relaxed);
     let cov_len = COV_LEN.swap(0, Relaxed);
@@ -152,14 +149,6 @@ pub(crate) fn finish_report(panic_bytes: &[u8]) {
     };
     // Write errors are ignored so a panic exit still reaches code 101.
     let _ = os::write_file_bytes(&path, &encode_report(assert_count, panic_bytes, cov_bytes));
-}
-
-/// Formats `payload` and writes the test report when `sisu_test_init` installed a hook.
-pub(crate) fn finish_report_fmt(payload: core::fmt::Arguments<'_>) {
-    let hook = REPORT_HOOK.lock().take();
-    if let Some(hook) = hook {
-        hook(payload);
-    }
 }
 
 fn finish_report_fmt_inner(payload: core::fmt::Arguments<'_>) {
@@ -205,7 +194,7 @@ pub unsafe extern "C" fn sisu_test_init(
     COV_LEN.store(cov_len, Relaxed);
     ASSERT_COUNT.store(0, Relaxed);
     *REPORT_PATH.lock() = report_path;
-    *REPORT_HOOK.lock() = Some(finish_report_fmt_inner);
+    crate::set_report_hook(Some(finish_report_fmt_inner));
     index
 }
 
@@ -328,7 +317,7 @@ mod tests {
             // SAFETY: `argv2` holds 5 valid C strings and `cov` stays live across finish.
             let got3 = unsafe { sisu_test_init(5, argv2.as_ptr(), cov.as_ptr(), cov.len()) };
             assert_eq!(got3, 2);
-            super::finish_report_fmt(format_args!("fmt {}", 42));
+            crate::run_report_hook(format_args!("fmt {}", 42));
             let written_fmt = std::fs::read(&path).expect("report file should be readable");
             drop(std::fs::remove_file(&path));
             assert_eq!(written_fmt, encode_report(0, b"fmt 42", &cov));
@@ -337,7 +326,7 @@ mod tests {
         // SAFETY: `argv` holds 3 valid C strings and `cov` is readable for `cov.len()` bytes.
         let got_no_path = unsafe { sisu_test_init(3, argv.as_ptr(), cov.as_ptr(), cov.len()) };
         assert_eq!(got_no_path, 2);
-        super::finish_report_fmt(format_args!("ignored {}", 1));
+        crate::run_report_hook(format_args!("ignored {}", 1));
         assert!(COV_PTR.load(Relaxed).is_null());
         assert_eq!(COV_LEN.load(Relaxed), 0);
     }

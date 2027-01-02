@@ -4,8 +4,8 @@ use alloc::borrow::Cow;
 use alloc::vec::Vec;
 use core::ffi::{CStr, c_char};
 
+use crate::repair::repair;
 use crate::sync::SpinLock;
-use crate::text::repair;
 
 /// The last argument `sisu_arg` had to repair.
 static REPAIRED: SpinLock<Vec<u8>> = SpinLock::new(Vec::new());

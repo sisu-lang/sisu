@@ -21,7 +21,6 @@ crates/runtime/src/lib.rs::panic_bounds_exits_101_when_stderr_fails
 crates/runtime/src/lib.rs::print_char_writes_utf8
 crates/runtime/src/lib.rs::print_panics_when_standard_output_cannot_be_duplicated
 crates/runtime/src/lib.rs::print_str_writes_bytes_in_order
-crates/runtime/src/lib.rs::raw_text_reads_len_bytes
 crates/runtime/src/lib.rs::rc_fault_exits_102
 crates/runtime/src/lib.rs::rc_fault_flushes_buffered_output
 crates/runtime/src/lib.rs::rc_fault_reports_when_the_stdout_flush_fails
@@ -39,7 +38,6 @@ crates/runtime/src/stdin.rs::lines_repair_an_invalid_byte
 crates/runtime/src/stdin.rs::lines_repair_whole_line
 crates/runtime/src/stdin.rs::lines_strip_endings
 crates/runtime/src/text.rs::pad
-crates/runtime/src/text.rs::repair_maximal_subparts
 crates/runtime/src/text.rs::str_compare_orders_bytes
 crates/runtime/src/text.rs::utf8_count_of_empty
 crates/runtime/src/text.rs::utf8_decode_values
