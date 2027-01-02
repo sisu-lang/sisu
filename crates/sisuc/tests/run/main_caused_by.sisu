@@ -1,0 +1,24 @@
+// GIVEN an error enum whose `source` returns `Some(self)`
+// WHEN `main` fails with it
+// THEN stderr prints 32 `caused by:` lines and `more causes were left out`, and it exits 1
+// exit: 1
+enum Loop: Error {
+    SelfLoop(string)
+
+    fn to_string(self) -> string {
+        match self {
+            Loop.SelfLoop(s) => s
+        }
+    }
+
+    fn source(self) -> (any Error)? {
+        Some(self)
+    }
+}
+
+fn main() -> unit | Loop {
+    let seed = read_line() ?? "loop"
+    if seed != "ok" {
+        fail Loop.SelfLoop(seed)
+    }
+}

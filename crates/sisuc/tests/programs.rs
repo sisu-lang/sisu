@@ -5875,3 +5875,104 @@ fn main() {
         "expected no retain/copy of `report` on the in-place append path in IR after -O2"
     );
 }
+
+/// GIVEN a failing `main` that prints `a` to stdout, then fails with an error whose `to_string`
+/// prints `b` and builds its text at run time
+/// WHEN stdout and stderr are redirected into one pipe
+/// THEN the combined stream holds `a\nb\nerror: built at 3\n` in exact write order and exits 1
+#[test]
+#[cfg(unix)]
+fn failing_main_should_write_in_order() {
+    let source = include_str!("run/main_fails.sisu");
+    let exe = compile_tmp("failing_main_order", source, false);
+    let exe_str = exe.to_str().expect("temp executable path should be UTF-8");
+    let out = Command::new("sh")
+        .args(["-c", r#""$1" 2>&1"#, "_", exe_str])
+        .stdin(Stdio::null())
+        .output()
+        .expect("sh starts");
+    assert_eq!(out.status.code(), Some(1));
+    assert_eq!(
+        String::from_utf8_lossy(&out.stdout),
+        "a\nb\nerror: built at 3\n"
+    );
+}
+
+/// GIVEN a run case marked `// exit: 1` whose `main` exits 0
+/// WHEN `support::run` checks it
+/// THEN it panics because the exit code does not match the marker
+#[test]
+fn exit_marker_should_fail_on_a_wrong_code() {
+    let dir = fixture(
+        "exit_marker_wrong_code",
+        &[
+            ("a.sisu", "// exit: 1\nfn main() {\n    print(1)\n}\n"),
+            ("a.out", "1\n"),
+        ],
+    );
+    let message = panic_message(|| support::run(&dir.join("a.sisu"), false));
+    assert!(
+        message.contains("exit") || message.contains("Some(0)") || message.contains("Some(1)"),
+        "{message}"
+    );
+}
+
+/// GIVEN a small C program with a real heap use-after-free
+/// WHEN it runs through `Invocation::run_asan` and `Invocation::run_under` (Valgrind)
+/// THEN both exit 99, never 1, so a sanitizer or Valgrind error cannot pass as `// exit: 1`
+#[test]
+#[cfg_attr(not(target_os = "linux"), ignore = "ASan and Valgrind run on Linux")]
+fn sanitizer_error_should_not_pass_as_exit_1() {
+    let c_src = "\
+#include <stdlib.h>
+int main(void) {
+    char *p = (char *)malloc(16);
+    if (!p) return 2;
+    p[0] = 'x';
+    free(p);
+    return p[0] == 'x' ? 0 : 3;
+}
+";
+    let dir = fixture("sanitizer_exit_99", &[("uaf.c", c_src)]);
+    let asan_exe = dir.join("uaf-asan");
+    let cc_asan = Command::new("cc")
+        .args(["-O0", "-fsanitize=address", "uaf.c", "-o"])
+        .arg(&asan_exe)
+        .current_dir(&dir)
+        .output()
+        .expect("cc starts");
+    assert!(
+        cc_asan.status.success(),
+        "cc -fsanitize=address failed: {}",
+        String::from_utf8_lossy(&cc_asan.stderr)
+    );
+    let asan_out = support::Invocation::default().run_asan(&asan_exe);
+    assert_eq!(
+        asan_out.status.code(),
+        Some(99),
+        "ASan should exit 99, not {:?}:\n{}",
+        asan_out.status.code(),
+        String::from_utf8_lossy(&asan_out.stderr)
+    );
+
+    let vg_exe = dir.join("uaf-vg");
+    let cc_vg = Command::new("cc")
+        .args(["-O0", "uaf.c", "-o"])
+        .arg(&vg_exe)
+        .current_dir(&dir)
+        .output()
+        .expect("cc starts");
+    assert!(
+        cc_vg.status.success(),
+        "cc failed: {}",
+        String::from_utf8_lossy(&cc_vg.stderr)
+    );
+    let vg_out = support::Invocation::default().run_under(&vg_exe, Path::new("valgrind"));
+    assert_eq!(
+        vg_out.status.code(),
+        Some(99),
+        "Valgrind should exit 99, not {:?}:\n{}",
+        vg_out.status.code(),
+        String::from_utf8_lossy(&vg_out.stderr)
+    );
+}

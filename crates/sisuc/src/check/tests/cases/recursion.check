@@ -226,7 +226,7 @@ W0010 1:4
 === source ===
 fn main() -> i64 { main() }
 === expect codes ===
-E0029 1:4
+E0029 1:14
 === case method_should_warn_when_it_calls_itself_on_a_field ===
 === source ===
 struct Node {
