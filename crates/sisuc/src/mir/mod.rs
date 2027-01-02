@@ -84,6 +84,7 @@ mod elaborate;
 mod hoist;
 mod liveness;
 mod lower;
+pub(crate) mod nonneg;
 mod ownership;
 mod pairs;
 mod params;

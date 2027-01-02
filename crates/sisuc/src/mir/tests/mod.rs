@@ -6,6 +6,7 @@ mod elaborate;
 pub(crate) mod hoist;
 mod lower;
 mod mut_call;
+mod nonneg;
 mod ownership;
 mod pairs;
 mod params;

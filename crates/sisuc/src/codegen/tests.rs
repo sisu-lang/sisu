@@ -3775,8 +3775,8 @@ fn write_should_check_bounds_before_unique() {
             .unwrap_or_else(|| panic!("no {what} in\n{body}"))
             .0
     };
-    // `check_bounds` panics when `index uge len`: `0 <= index < len` negated.
-    let bounds = find(&|t| t.starts_with("icmp uge i64 0, "), "bounds check");
+    // `check_bounds` panics when `index sge len` for non-negative constant `0`.
+    let bounds = find(&|t| t.starts_with("icmp sge i64 0, "), "bounds check");
     let unique = lines
         .iter()
         .position(|l| l.starts_with("call void @\"sisu_rc.unique.[i64]\"(ptr "))
@@ -11293,5 +11293,64 @@ fn main(args: [string]) {\n\
         body.matches("switch i8 ").count(),
         1,
         "byte-dispatch `if`/`else if` with `||` should fold into one switch i8 at -O2:\n{body}"
+    );
+}
+
+#[test]
+fn nonneg_loop_counter_should_eliminate_bounds_check_at_o2() {
+    // GIVEN a multi-step `while i < data.len()` loop advancing `i` by `1` or `2` and a negative
+    // control that can decrement `i` or index with a parameter
+    // WHEN compiled and optimized at `-O2`
+    // THEN the non-negative loop emits no `@sisu_panic_bounds`, while the negative control keeps
+    // `@sisu_panic_bounds`
+    let src = "fn scan_nonneg(data: [u8]) -> i64 {\n\
+    let n = data.len()\n\
+    let mut i = 0\n\
+    let mut sum = 0\n\
+    while i < n {\n\
+        let b = data[i]\n\
+        sum += i64(b)\n\
+        if b == 92 {\n\
+            i += 2\n\
+        } else {\n\
+            i += 1\n\
+        }\n\
+    }\n\
+    sum\n\
+}\n\
+fn scan_param(data: [u8], idx: i64) -> i64 {\n\
+    if idx < data.len() {\n\
+        i64(data[idx])\n\
+    } else {\n\
+        0\n\
+    }\n\
+}\n\
+fn main(args: [string]) {\n\
+    let data = [u8(1), u8(2), u8(92), u8(4)]\n\
+    print(scan_nonneg(data))\n\
+    print(scan_param(data, args.len()))\n\
+}\n";
+    let context = Context::create();
+    let ir = optimized_after(&context, src, OptLevel::O2, |module| {
+        keep_functions(module, "scan_nonneg");
+        keep_functions(module, "scan_param");
+        for name in ["sisu.scan_nonneg", "sisu.scan_param"] {
+            module
+                .get_function(name)
+                .expect("the module should define the test function")
+                .set_linkage(Linkage::External);
+        }
+    })
+    .print_to_string()
+    .to_string();
+    let nonneg_body = function_body(&ir, "@sisu.scan_nonneg(");
+    assert!(
+        !nonneg_body.contains("@sisu_panic_bounds("),
+        "multi-step non-negative loop should eliminate @sisu_panic_bounds at -O2:\n{nonneg_body}"
+    );
+    let param_body = function_body(&ir, "@sisu.scan_param(");
+    assert!(
+        param_body.contains("@sisu_panic_bounds("),
+        "signed parameter index should keep @sisu_panic_bounds at -O2:\n{param_body}"
     );
 }
