@@ -149,10 +149,11 @@ After `sisu`, the info string can have these words, in any order:
 | --- | --- |
 | `pending` | The example is in development. `sisu check` must report an error. |
 | `panics` | The program must panic. A `stderr` block with the panic message is necessary. |
+| `fails` | The program must return a failure from `main` (exit code 1). A `stderr` block with the error line is necessary. |
 | `no-run` | The program never ends. The test builds it, but does not run it. |
 | `args="..."` | The arguments of the program, separated by spaces. |
 
-`pending`, `panics` and `no-run` exclude each other. A diagnostic marker is a trailing comment that is exactly `error[Ennnn]` or `warning[Wnnnn]`. It must be on the line that the diagnostic names.
+`pending`, `panics`, `fails` and `no-run` exclude each other. A diagnostic marker is a trailing comment that is exactly `error[Ennnn]` or `warning[Wnnnn]`. It must be on the line that the diagnostic names.
 
 ````text
 ```sisu panics

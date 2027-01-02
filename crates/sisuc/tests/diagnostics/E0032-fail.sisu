@@ -1,0 +1,10 @@
+// GIVEN a function returning `i64 | string`
+// WHEN `fail 5` passes a non-`Error` value
+// THEN E0032 reports the `fail` mismatch with the return type as secondary span
+fn f() -> i64 | string {
+    fail 5
+}
+
+fn main() {
+    print(f() ?? 0)
+}

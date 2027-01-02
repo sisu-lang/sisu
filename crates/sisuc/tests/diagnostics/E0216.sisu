@@ -1,0 +1,22 @@
+// GIVEN two user error types with no `Convert` conformance
+// WHEN `?` converts `ParseError` to `LoadError`
+// THEN E0216 suggests writing an `extend` block for `Convert`
+enum ParseError: Error {
+    Bad
+}
+
+enum LoadError: Error {
+    Missing
+}
+
+fn parse() -> i64 | ParseError {
+    Err(ParseError.Bad)
+}
+
+fn load() -> i64 | LoadError {
+    parse()?
+}
+
+fn main() {
+    print(load() ?? 0)
+}

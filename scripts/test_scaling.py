@@ -839,6 +839,8 @@ class ScalingTest(unittest.TestCase):
             ("side-by-side sum", 100),
             ("result fallbacks", 100),
             ("asserts", 250),
+            ("question chain", 250),
+            ("questions side by side", 250),
             ("is chain", 100),
             ("let chain", 100),
         ]
@@ -960,6 +962,8 @@ class ScalingTest(unittest.TestCase):
             "side-by-side sum": (lambda t: t.count("xs.sum()"), 1),
             "result fallbacks": (lambda t: t.count("??"), 1),
             "asserts": (lambda t: t.count("assert(val(n) != 1"), 0),
+            "question chain": (lambda t: t.count(")? + 1"), 0),
+            "questions side by side": (lambda t: t.count("total += step("), 1),
             "is chain": (lambda t: t.count(" is Plus | Minus | Num("), 1),
             "let chain": (lambda t: t.count("if let a = maybe("), 1),
         }

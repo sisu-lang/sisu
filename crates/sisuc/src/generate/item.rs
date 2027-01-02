@@ -882,6 +882,13 @@ struct GapOwnShow: Display, Eq {
 }
 struct GapOwnWrap {
     b: GapOwnShow
+}
+interface GapAcc {
+    fn add(mut self, f: GapMoveFile, move s: string)
+}
+struct GapAccVal: GapAcc {
+    buf: string
+    fn add(mut self, f: GapMoveFile, move s: string) { self.buf += f.name + s }
 }"#;
 
 impl Gen<'_> {
@@ -960,6 +967,10 @@ impl Gen<'_> {
                 g.w.line();
                 g.w.text(&format!("print({})", site.call));
             });
+        }
+        if self.ctx.main_fail {
+            self.w.line();
+            self.w.text("if [1].len() == 0 { fail \"main failed\" }");
         }
         self.w.close();
         self.w.line();
@@ -1275,13 +1286,17 @@ impl Gen<'_> {
     }
 
     /// Writes the head of `main` and opens its body. With `main_args`, `main` takes `gap_args`.
-    /// That text is known text, so `plain` holds `fn main() `.
+    /// That text is known text, so `plain` holds `fn main() `. With `main_fail`, `main` returns
+    /// `unit | string`, kept in `plain` so coverage checks see `$entry` and `MainFailed`.
     fn open_main(&mut self, main_args: bool) {
         self.w.text("fn main(");
         if main_args {
             self.known_text(|g| g.w.text("gap_args: [string]"));
         }
         self.w.text(") ");
+        if self.ctx.main_fail {
+            self.w.text("-> unit | string ");
+        }
         self.open_body();
     }
 
@@ -1911,6 +1926,7 @@ impl Gen<'_> {
         self.closures(&mut calls);
         self.iterators_and_extensions(&mut calls);
         self.any_values(&mut calls);
+        self.fail_values(&mut calls);
         self.gap_forms(&mut calls);
         calls.extend(self.associated_cycle());
         let expected = std::mem::take(&mut calls.expected);
@@ -3271,6 +3287,53 @@ fn it_first<S: Iterable<Item = i64>>(s: S) -> i64? {
         }
     }
 
+    /// Declares helpers for `fail`, `?` on result and optional, `??` on results, `?? fail`, and
+    /// `let ... else` on a result. Draws no byte.
+    fn fail_values(&mut self, calls: &mut Calls) {
+        self.w.text(
+            r#"enum FailErr: Error {
+    Bad(string)
+}
+fn fail_ok(n: i64) -> i64 | FailErr {
+    if n < 0 {
+        fail FailErr.Bad("negative")
+    }
+    n
+}
+fn fail_try_res(n: i64) -> i64 | FailErr {
+    let v = fail_ok(n)?
+    v + 1
+}
+fn fail_try_opt(x: i64?) -> i64? {
+    let v = x?
+    Some(v + 1)
+}
+fn fail_coalesce(n: i64) -> i64 | string {
+    let opt: i64? = if n < 0 { None } else { Some(n) }
+    opt ?? fail "missing"
+}
+fn fail_let_else(n: i64) -> i64 {
+    let Ok(v) = fail_ok(n) else {
+        return 0
+    }
+    v
+}"#,
+        );
+        self.w.line();
+        for line in [
+            "let _fail_a = fail_try_res(1) ?? 0",
+            "let _fail_b = fail_try_res(-1) ?? 9",
+            "let _fail_c = fail_try_opt(Some(1)) ?? 0",
+            "let _fail_d = fail_try_opt(None) ?? 0",
+            "let _fail_e = fail_coalesce(2) ?? 0",
+            "let _fail_f = fail_coalesce(-1) ?? 7",
+            "let _fail_g = fail_let_else(3)",
+            "let _fail_h = fail_let_else(-1)",
+        ] {
+            calls.push(line);
+        }
+    }
+
     /// Declares the classes `PushTally`, `PushHolder` and `AppendField`, the enum `PushKind` and
     /// the function `twice_set`. It writes the statements of `shapes` that reach the checks no
     /// other rule reaches (`known_gaps.txt` lists the rest). Each form has a fixed text and makes
@@ -3339,6 +3402,8 @@ fn it_first<S: Iterable<Item = i64>>(s: S) -> i64? {
     ///   - `gap_tail`: a self call in tail position that passes a named argument;
     ///   - `gap_move_show`: a function value that wraps an owned move-only parameter;
     ///   - `GapOwnShow`: written `Display` and `Eq` methods that own a counted parameter;
+    ///   - `GapAcc`: a `mut self` `any` call with a non-simple owned argument after a move-only
+    ///     read (`prelude_operand`);
     /// - a `never` part of a string, as a statement on a branch that does not run;
     /// - the forms of joins and of type inference, each for a function that `tests/run`
     ///   reaches and no drawn rule does (`make fuzz-gaps`). Each has a point in `GAP_POINTS`
@@ -3521,6 +3586,7 @@ fn it_first<S: Iterable<Item = i64>>(s: S) -> i64? {
         }
         calls.push("let mut gpm = [GapPushMut(n: 0)]; gpm[0].push(1); let _ = gpm[0].n");
         calls.push("let mut gap_opts: [[i64]?] = [[1]]; gap_opts[0]?.push(2); let _ = gap_opts[0]");
+        calls.push("let gap_acc_f = GapMoveFile(name: \"f\"); let mut gap_acc: any GapAcc = GapAccVal(buf: \"\"); gap_acc.add(gap_acc_f, \"a\" + if gap_on { \"b\" } else { \"c\" })");
         calls.gap = first..calls.lines.len();
     }
 

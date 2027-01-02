@@ -83,12 +83,16 @@ before milestone 9.
   value, and else does not run its right side
   ([ADR 0037](adr/0037-assignment-through-optional-chaining.md))
 - the prelude enum `Result<T: NoCopy, E: NoCopy & Error>`, with the bare names
-  `Ok` and `Err`, and the shorthand `T | E` (milestone 12, stage 2). `string`
-  conforms to `Error`. `??` works on results, a plain value lifts to one-layer
-  `Ok`, and `if let`, `while let` and `let ... else` require `Ok(...)` or
-  `Err(...)` (`E0131`). A result has one error type (`E0207`), rejects
-  `any Error` (`E0208`), reports an unused result as an error (`E0209`), and
-  warns when printed directly (`W0015`). `fail` and `?` are still planned
+  `Ok` and `Err`, and the shorthand `T | E` (milestone 12, stages 2 and 3).
+  `string` conforms to `Error`. `fail`, `?`, `?.` on results, and `??` work on
+  results. A plain value lifts to one-layer `Ok`, and `if let`, `while let` and
+  `let ... else` require `Ok(...)` or `Err(...)` (`E0131`). A result has one
+  error type (`E0207`) and rejects `any Error` (`E0208`). Unused results are
+  errors (`E0209`), invalid `fail` or `?` are errors (`E0213` to `E0216`), and
+  printing a result warns (`W0015`). `main` can return `unit | E`. On failure,
+  it writes `error: ` and up to 32 `caused by:` lines from `source()` to
+  standard error and exits with code 1. `AnyError`, `.context()`, `@from`,
+  `read_file`, `write_file`, `IoError`, and `SISU_BACKTRACE` are still planned
 - `unit` is a value type (milestone 12, stage 1). A call of a function with
   no return type gives a `unit` value. So do a block with no tail and a
   `loop` that ends at a bare `break`. `let u = print("a")` binds one, and

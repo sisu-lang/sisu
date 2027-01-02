@@ -1,6 +1,7 @@
 //! One test per file in `tests/run`, `tests/run-fail` and `tests/diagnostics`, and in their
 //! counterparts under `site/programs/`, which hold every program the site shows. A `run` case exits
-//! 0 and prints its `.out`, and its `.err` on stderr when it has one, else nothing there; a
+//! with its `// exit:` value (default 0). It prints its `.out`, and its `.err` on stderr when it
+//! has one, else nothing there; a
 //! `run_fail` case panics with its `.out` on stdout and its `.err` on stderr. Both read their
 //! `.in`, when they have one, on stdin. A `diagnostics` case makes `sisu check` report its
 //! `.err` on stderr, and `sisu check --format json` its `.json`; a case of a code that only `mono`

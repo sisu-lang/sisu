@@ -1,0 +1,19 @@
+// GIVEN a function `save` that returns a result, called inside another result function
+// WHEN `save()` runs as a statement and its result is ignored
+// THEN E0209 reports the unused result with prose `?` help and no fix
+enum SaveError: Error {
+    Full
+}
+
+fn save() -> unit | SaveError {
+    Err(SaveError.Full)
+}
+
+fn run() -> unit | SaveError {
+    save()
+    Ok(print("done"))
+}
+
+fn main() {
+    let _ = run()
+}

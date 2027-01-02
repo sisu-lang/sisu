@@ -326,6 +326,12 @@ pub(super) const RUNTIME: &[RuntimeFn] = &[
         attrs: FREE,
     },
     RuntimeFn {
+        name: "sisu_main_failed",
+        params: &[Abi::Ptr, Abi::I64, Abi::Bool],
+        ret: None,
+        attrs: NONE,
+    },
+    RuntimeFn {
         name: "sisu_panic",
         params: &[Abi::Ptr, Abi::I64],
         ret: None,

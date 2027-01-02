@@ -94,6 +94,7 @@ pub(crate) fn instantiate_with_mode(
         || (program.structs[..prelude.structs].iter()).any(|s| !s.type_params.is_empty())
         || (program.enums[..prelude.enums].iter()).any(|e| !e.type_params.is_empty());
     if mode == CompileMode::Program
+        && program.entry.is_none()
         && !has_test
         && !generic
         && !program.instantiates
@@ -379,6 +380,10 @@ impl Mono {
     }
 
     /// `new`, with `run` enforcing `limits` and rooting functions according to `mode`.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "initializes mono state and roots user and entry functions"
+    )]
     fn with_limits_and_mode(program: Program, limits: Limits, mode: CompileMode) -> Mono {
         // `out` takes the structs, so their checked field types are kept first.
         let input_structs = (program.structs.iter())
@@ -440,8 +445,10 @@ impl Mono {
             func_costs: vec![None; num_funcs],
         };
         let user_funcs = program.prelude.funcs;
+        let entry = program.entry;
         for (i, f) in program.functions.into_iter().enumerate() {
-            let root = i < user_funcs
+            let is_entry = entry == Some(FuncId(i));
+            let root = (i < user_funcs || is_entry)
                 && f.type_params.is_empty()
                 && match mode {
                     CompileMode::Test | CompileMode::Verify => f.test.is_some(),
@@ -450,6 +457,9 @@ impl Mono {
             // A function of the prelude joins the program when a body that is in it calls it.
             if root {
                 let id = FuncId(mono.functions.len());
+                if is_entry {
+                    mono.out.entry = Some(id);
+                }
                 mono.function_ids.insert((FuncId(i), TypeArgs::NONE), id);
                 mono.first_mut.push(first_mut(&f));
                 mono.functions.push(Some(f));
@@ -2155,6 +2165,10 @@ impl Mono {
             | K::Break { value: None, .. }
             | K::Continue { .. }
             | K::Return(None) => {}
+            K::MainFailed { lines, left_out } => {
+                self.expr(lines, args);
+                self.expr(left_out, args);
+            }
             K::Call {
                 func,
                 types,
@@ -2277,14 +2291,7 @@ impl Mono {
                     };
                     return self.expr(e, args);
                 };
-                let (found, target_ty, iargs) = {
-                    let conformance = self.conformances.get(*interface, index);
-                    (
-                        conformance.methods[*method as usize],
-                        conformance.target,
-                        conformance.args,
-                    )
-                };
+                let found = self.conformances.get(*interface, index).methods[*method as usize];
                 let own_args = self.subst_args(*types, args);
                 if self.failed() {
                     return;
@@ -2298,17 +2305,9 @@ impl Mono {
                     }
                     crate::tir::Meets::Default(f) => {
                         // The default body's parameters are `Self`, the interface's arguments,
-                        // then the requirement's own.
-                        let target = self.subst(target_ty, bindings);
-                        if self.failed() {
-                            return;
-                        }
-                        let iargs = self.subst_args(iargs, bindings);
-                        if self.failed() {
-                            return;
-                        }
-                        let mut with = vec![target];
-                        with.extend_from_slice(iargs.get());
+                        // then the requirement's own. `checked` already holds `receiver` and
+                        // `rest` after substitution and normalization.
+                        let mut with = checked.get().to_vec();
                         with.extend_from_slice(own_args.get());
                         (f, with)
                     }

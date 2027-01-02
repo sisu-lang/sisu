@@ -69,7 +69,14 @@ fn checked(src: &str) -> tir::Program {
 
 /// The mir of `program` as lowering leaves it under the assumed flags, before any pass.
 pub(super) fn lowered_of(program: &tir::Program) -> Program {
-    lower(program, &super::params::assumed(program))
+    let main = program.entry.or_else(|| {
+        program
+            .functions
+            .iter()
+            .position(|f| f.name == "main")
+            .map(FuncId)
+    });
+    lower(program, &super::params::assumed(program, main))
 }
 
 /// The mir of `src` as lowering leaves it under the assumed flags, before any pass.
@@ -1076,7 +1083,14 @@ fn deep_else_if_let_chain_should_lower_iteratively_on_small_stack() {
     }
     src.push_str(" else { 0 }\n}\nfn main() { print(f(None)) }");
     let program = crate::on_compiler_stack(|| checked(&src));
-    let flags = super::params::assumed(&program);
+    let main = program.entry.or_else(|| {
+        program
+            .functions
+            .iter()
+            .position(|f| f.name == "main")
+            .map(FuncId)
+    });
+    let flags = super::params::assumed(&program, main);
     let handle = std::thread::Builder::new()
         .stack_size(64 * 1024)
         .spawn(move || lower(&program, &flags))

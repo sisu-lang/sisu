@@ -1,0 +1,21 @@
+// GIVEN a result holding a struct with a `mut self` method `m`
+// WHEN `r?.m()` calls `m` on the temporary `r?`
+// THEN E0021 reports that `m` cannot be called on a temporary value
+struct Counter {
+    count: i64
+    fn m(mut self) {
+        self.count += 1
+    }
+}
+
+enum LoadError: Error {
+    Missing
+}
+
+fn f(r: Counter | LoadError) -> unit | LoadError {
+    r?.m()
+}
+
+fn main() {
+    let _ = f(Err(LoadError.Missing))
+}

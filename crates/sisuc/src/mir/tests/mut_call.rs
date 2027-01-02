@@ -132,7 +132,17 @@ fn assumed_should_not_borrow_a_mut_parameter() {
         .iter()
         .position(|f| f.name == "look")
         .expect("the program has `look`");
-    assert_eq!(super::super::params::assumed(&program)[look], [false, true]);
+    let main = program.entry.or_else(|| {
+        program
+            .functions
+            .iter()
+            .position(|f| f.name == "main")
+            .map(FuncId)
+    });
+    assert_eq!(
+        super::super::params::assumed(&program, main)[look],
+        [false, true]
+    );
 }
 
 /// Asserts that the signature of `name` in `printed` starts with `head`.

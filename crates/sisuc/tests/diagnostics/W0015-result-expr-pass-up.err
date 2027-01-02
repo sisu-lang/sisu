@@ -1,0 +1,10 @@
+warning[W0015]: this value is a result, so this writes `Ok(...)` or `Err(...)`
+  --> W0015-result-expr-pass-up.sisu:14:13
+   |
+14 |     print("{total(p)}")
+   |             ^^^^^^^^
+   |
+   = help: `?`
+
+sisu: 1 warning
+sisu: for more on a code, run `sisu explain <code>`: W0015

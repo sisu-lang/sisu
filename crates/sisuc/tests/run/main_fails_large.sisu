@@ -1,0 +1,69 @@
+// GIVEN a 40-field `Error` struct over 256 bytes returned through two `?` from `main`
+// WHEN the program runs
+// THEN stderr holds `error: big 40` and it exits 1
+// exit: 1
+struct Big: Error {
+    f0: i64
+    _f1: i64
+    _f2: i64
+    _f3: i64
+    _f4: i64
+    _f5: i64
+    _f6: i64
+    _f7: i64
+    _f8: i64
+    _f9: i64
+    _f10: i64
+    _f11: i64
+    _f12: i64
+    _f13: i64
+    _f14: i64
+    _f15: i64
+    _f16: i64
+    _f17: i64
+    _f18: i64
+    _f19: i64
+    _f20: i64
+    _f21: i64
+    _f22: i64
+    _f23: i64
+    _f24: i64
+    _f25: i64
+    _f26: i64
+    _f27: i64
+    _f28: i64
+    _f29: i64
+    _f30: i64
+    _f31: i64
+    _f32: i64
+    _f33: i64
+    _f34: i64
+    _f35: i64
+    _f36: i64
+    _f37: i64
+    _f38: i64
+    f39: i64
+
+    fn to_string(self) -> string {
+        "big {self.f0 + self.f39}"
+    }
+}
+
+fn inner(seed: i64) -> unit | Big {
+    if seed >= 0 {
+        fail Big(
+            f0: seed + 1, _f1: 1, _f2: 2, _f3: 3, _f4: 4, _f5: 5, _f6: 6, _f7: 7, _f8: 8, _f9: 9,
+            _f10: 10, _f11: 11, _f12: 12, _f13: 13, _f14: 14, _f15: 15, _f16: 16, _f17: 17, _f18: 18, _f19: 19,
+            _f20: 20, _f21: 21, _f22: 22, _f23: 23, _f24: 24, _f25: 25, _f26: 26, _f27: 27, _f28: 28, _f29: 29,
+            _f30: 30, _f31: 31, _f32: 32, _f33: 33, _f34: 34, _f35: 35, _f36: 36, _f37: 37, _f38: 38, f39: 39
+        )
+    }
+}
+
+fn mid(seed: i64) -> unit | Big {
+    inner(seed)?
+}
+
+fn main(args: [string]) -> unit | Big {
+    mid(args.len())?
+}

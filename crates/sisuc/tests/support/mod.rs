@@ -207,7 +207,7 @@ impl Invocation {
             .args([
                 "--leak-check=full",
                 "--errors-for-leak-kinds=definite,indirect,possible",
-                "--error-exitcode=1",
+                "--error-exitcode=99",
             ])
             .arg(exe)
             .args(&self.args);
@@ -315,15 +315,16 @@ fn output_with_stdin(command: &mut Command, stdin: &[u8]) -> Output {
 }
 
 /// The output test of a `tests/run` case. It builds a plain and an `-O2` build on mimalloc, the
-/// default allocator. They differ, exit 0 and agree on stdout and on stderr. That stdout is then
+/// default allocator. They differ, exit with `// exit:` (default 0) and agree on stdout and on
+/// stderr. That stdout is then
 /// `<name>.out`. It builds into `case_dir`. The checks run in this order:
 /// 1. On Linux, both builds link mimalloc. On macOS a symbol name has a leading `_`, so this check
 ///    does not run there.
 /// 2. The `-O2` build is not identical to the plain build.
 /// 3. Each `// o2-calls:` and `// o2-indirect-calls:` marker in the case holds in the `-O2` IR (see
 ///    `O2_CALLS` and `O2_INDIRECT_CALLS`).
-/// 4. The plain build runs, then the `-O2` build. Each exits 0. Its stderr is empty, unless
-///    `<name>.err` exists.
+/// 4. The plain build runs, then the `-O2` build. Each exits with `// exit:` (default 0). Its
+///    stderr is empty, unless `<name>.err` exists.
 /// 5. The two builds agree on stdout and on stderr.
 /// 6. Stdout is `<name>.out`, and stderr is `<name>.err` when that file exists. With `bless`,
 ///    rewrites those files instead. This step is last, so a failed check writes nothing.
@@ -345,11 +346,12 @@ pub(crate) fn run(path: &Path, bless: bool) {
     o2_calls(path);
     o2_indirect_calls(path);
     let invocation = Invocation::of(path);
+    let expected = expected_exit(path);
     let err_path = path.with_extension("err");
     let expects_stderr = err_path.exists();
     let [out0, out2] = [&o0, &o2].map(|exe| {
         let out = invocation.run(exe, false);
-        assert_exits_zero(exe, &out);
+        assert_exits_with(exe, &out, expected);
         if !expects_stderr {
             assert_eq!(
                 String::from_utf8_lossy(&out.stderr),
@@ -369,7 +371,8 @@ pub(crate) fn run(path: &Path, bless: bool) {
     expect_files(&files, bless);
 }
 
-/// The memory test of a `tests/run` case. Each run exits 0. Each run but the Valgrind run
+/// The memory test of a `tests/run` case. Each run exits with `// exit:` (default 0). Each run but
+/// the Valgrind run
 /// prints `<name>.out` on stdout, and `<name>.err` or nothing on stderr.
 ///
 /// On Linux, the checks run in this order:
@@ -403,8 +406,9 @@ pub(crate) fn memory_with(path: &Path, valgrind: &Path) {
     });
     let stderr = read_if_exists(&path.with_extension("err")).unwrap_or_default();
     let invocation = Invocation::of(path);
+    let expected = expected_exit(path);
     let check = |exe: &Path, out: &Output| {
-        assert_exits_zero(exe, out);
+        assert_exits_with(exe, out, expected);
         assert_same_streams(exe, out, &stdout, &stderr);
     };
     let out_dir = memory_dir(path);
@@ -424,7 +428,7 @@ pub(crate) fn memory_with(path: &Path, valgrind: &Path) {
     let valgrind_stderr = String::from_utf8_lossy(&checked.stderr);
     assert_eq!(
         checked.status.code(),
-        Some(0),
+        Some(expected),
         "{}: {valgrind_stderr}",
         o2.display()
     );
@@ -450,16 +454,48 @@ fn read_if_exists(path: &Path) -> Option<String> {
     }
 }
 
-/// Panics unless `out`, the output of `exe`, shows exit code 0.
-fn assert_exits_zero(exe: &Path, out: &Output) {
-    assert_eq!(
-        out.status.code(),
-        Some(0),
-        "{}: {}\n{}",
-        exe.display(),
-        out.status,
-        String::from_utf8_lossy(&out.stderr)
+/// The marker line that gives a case's expected exit code: `// exit: <n>`.
+const EXIT: &str = "// exit:";
+
+/// The expected exit code from `EXIT` in `path`, defaulting to 0.
+fn expected_exit(path: &Path) -> i32 {
+    let source = fs::read_to_string(path).expect("reads the case");
+    let mut markers = source.lines().filter_map(|line| line.strip_prefix(EXIT));
+    let code = markers.next().map_or(0, |marker| {
+        marker
+            .trim()
+            .parse::<i32>()
+            .unwrap_or_else(|_| panic!("{}: `{EXIT}{marker}` is not an integer", path.display()))
+    });
+    assert!(
+        markers.next().is_none(),
+        "{}: more than one `{EXIT}` line",
+        path.display()
     );
+    code
+}
+
+/// Panics unless `out`, the output of `exe`, shows exit code `expected`.
+fn assert_exits_with(exe: &Path, out: &Output, expected: i32) {
+    if expected == 0 {
+        assert_eq!(
+            out.status.code(),
+            Some(0),
+            "{}: {}\n{}",
+            exe.display(),
+            out.status,
+            String::from_utf8_lossy(&out.stderr)
+        );
+    } else {
+        assert_eq!(
+            out.status.code(),
+            Some(expected),
+            "{}: expected exit {expected}, got {}\n{}",
+            exe.display(),
+            out.status,
+            String::from_utf8_lossy(&out.stderr)
+        );
+    }
 }
 
 /// Panics unless `out`, the output of `exe`, holds `stdout` on stdout and `stderr` on stderr.
@@ -739,7 +775,8 @@ pub(crate) type Build = (&'static str, &'static [&'static str]);
 /// The `ASAN_OPTIONS` of each run of a sanitized build. `fast_unwind_on_malloc=0` gives a report
 /// whose stack holds the frames of the program. GCC's `libasan` before GCC 13 does not check a use
 /// after return unless `detect_stack_use_after_return=1` is set.
-pub(crate) const ASAN_OPTIONS: &str = "fast_unwind_on_malloc=0:detect_stack_use_after_return=1";
+pub(crate) const ASAN_OPTIONS: &str =
+    "fast_unwind_on_malloc=0:detect_stack_use_after_return=1:exitcode=99";
 
 pub(crate) const ASAN_O0: Build = ("asan-O0", &["--sanitize", "address"]);
 pub(crate) const ASAN_O2: Build = ("asan-O2", &["--sanitize", "address", "-O2"]);

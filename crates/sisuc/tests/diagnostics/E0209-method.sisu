@@ -1,0 +1,19 @@
+// GIVEN a struct method `s.save()` that returns a result
+// WHEN `s.save()` runs as a statement and its result is ignored
+// THEN E0209 names `s.save` in its message and help
+enum SaveError: Error {
+    Full
+}
+
+struct Store {}
+
+extend Store {
+    fn save(self) -> unit | SaveError {
+        Err(SaveError.Full)
+    }
+}
+
+fn main() {
+    let s = Store()
+    s.save()
+}

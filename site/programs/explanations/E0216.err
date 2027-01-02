@@ -1,0 +1,12 @@
+error[E0216]: `?` cannot turn `ParseError` into `LoadError`
+  --> E0216.sisu:14:12
+   |
+13 | fn load() -> i64 | LoadError {
+   |              --------------- `load` returns `i64 | LoadError`
+14 |     parse()?
+   |            ^ fails with `ParseError`
+   |
+   = help: `extend ParseError: Convert<LoadError> { fn convert(self) -> LoadError { ... } }`
+
+sisu: 1 error
+sisu: for more on a code, run `sisu explain <code>`: E0216

@@ -1580,6 +1580,8 @@ impl<'a> Lowering<'a> {
     }
 
     fn prelude_operand(&mut self, t: LocalId) -> Operand {
+        #[cfg(test)]
+        PRELUDE_OPERANDS.set(PRELUDE_OPERANDS.get() + 1);
         let ty = self.locals[t.0].ty;
         if self.locals[t.0].counted {
             let copy = self.temp(ty);
@@ -2582,6 +2584,7 @@ impl<'a> Lowering<'a> {
             | ExprKind::Panic(_)
             | ExprKind::Assert { .. }
             | ExprKind::ReadLine
+            | ExprKind::MainFailed { .. }
             | ExprKind::ArrayLit(_)
             | ExprKind::ArrayFill { .. }
             | ExprKind::Slice { .. }
@@ -2820,6 +2823,16 @@ impl<'a> Lowering<'a> {
                 return self.assert_expr(*at, text, kind, message.as_deref());
             }
             ExprKind::ReadLine => Rvalue::ReadLine,
+            ExprKind::MainFailed { lines, left_out } => {
+                let (ops, temps) = self.borrowed(&[lines, left_out])?;
+                let [lines, left_out] = <[Operand; 2]>::try_from(ops)
+                    .expect("`borrowed` should give one operand for each expression");
+                self.assign(Type::UNIT, None, Rvalue::MainFailed { lines, left_out });
+                for temp in temps {
+                    self.release(Some(temp));
+                }
+                return Some(None);
+            }
             ExprKind::TypeName(_) => unreachable!("mono should fold TypeName"),
             ExprKind::ArrayLit(elements) => {
                 Rvalue::ArrayLit(self.placed_operands(&elements.iter().collect::<Vec<_>>())?)
@@ -4755,6 +4768,7 @@ fn reset_expr_let_scopes(locals: &mut [Local], expr: &Expr, scope: BlockId) {
         | ExprKind::Panic(_)
         | ExprKind::Assert { .. }
         | ExprKind::ReadLine
+        | ExprKind::MainFailed { .. }
         | ExprKind::TypeName(_)
         | ExprKind::ArrayLit(_)
         | ExprKind::ArrayFill { .. }
@@ -4820,6 +4834,7 @@ fn leaves_locals(expr: &Expr) -> bool {
         | ExprKind::Panic(_)
         | ExprKind::Assert { .. }
         | ExprKind::ReadLine
+        | ExprKind::MainFailed { .. }
         | ExprKind::TypeName(_)
         | ExprKind::ArrayLit(_)
         | ExprKind::ArrayFill { .. }
@@ -4980,6 +4995,9 @@ thread_local! {
     /// How many projections the copies of a write path have taken (`copy_place`, from
     /// `Lowering::walk`) on this thread.
     pub(super) static PATH_COPIES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    /// How many dynamic or function-value prelude operands `Lowering::prelude_operand` has built
+    /// on this thread.
+    pub(crate) static PRELUDE_OPERANDS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
 /// A copy of `place`, which a statement of a write path holds. In a test it counts the projections
@@ -5031,6 +5049,10 @@ fn expr_mentions(e: &Expr, found: &mut Mentions) {
             }
         }
         ExprKind::Local(local) => found.found.push(local.0),
+        ExprKind::MainFailed { lines, left_out } => {
+            mentions(lines, found);
+            mentions(left_out, found);
+        }
         ExprKind::CallValue { callee, args, .. } => {
             mentions(callee, found);
             for arg in args {

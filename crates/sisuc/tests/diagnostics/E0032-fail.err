@@ -1,0 +1,10 @@
+error[E0032]: `f` fails with `string`, found `i64`
+ --> E0032-fail.sisu:5:10
+  |
+4 | fn f() -> i64 | string {
+  |           ------------ `f` returns `i64 | string`
+5 |     fail 5
+  |          ^ this is `i64`
+
+sisu: 1 error
+sisu: for more on a code, run `sisu explain <code>`: E0032

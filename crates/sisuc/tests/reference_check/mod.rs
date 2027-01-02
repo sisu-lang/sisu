@@ -63,6 +63,7 @@ pub(crate) struct Example {
 pub(crate) enum Kind {
     Run,
     Panics,
+    Fails,
     NoRun,
     Pending,
 }
@@ -297,10 +298,10 @@ fn example(line: usize, words: &str, source: String) -> Result<Example, Fault> {
         }
     }
     let error = markers.iter().any(|marker| marker.code.starts_with('E'));
-    if error && matches!(kind, Kind::Panics | Kind::NoRun) {
+    if error && matches!(kind, Kind::Panics | Kind::Fails | Kind::NoRun) {
         return Err(fault(
             line,
-            "a panics or no-run example takes only warning markers",
+            "a panics, fails or no-run example takes only warning markers",
         ));
     }
     if args.is_some() && (error || matches!(kind, Kind::NoRun | Kind::Pending)) {
@@ -379,16 +380,19 @@ fn info(words: &str) -> Result<(Kind, Option<Vec<String>>), String> {
         let this = match word {
             "pending" => Kind::Pending,
             "panics" => Kind::Panics,
+            "fails" => Kind::Fails,
             "no-run" => Kind::NoRun,
             _ => {
                 return Err(format!(
-                    "unknown word `{word}`: an example takes `pending`, `panics`, `no-run` and \
-                     `args=\"...\"`"
+                    "unknown word `{word}`: an example takes `pending`, `panics`, `fails`, \
+                     `no-run` and `args=\"...\"`"
                 ));
             }
         };
         if kind.replace(this).is_some() {
-            return Err("use only one of `pending`, `panics` and `no-run`, one time".to_string());
+            return Err(
+                "use only one of `pending`, `panics`, `fails` and `no-run`, one time".to_string(),
+            );
         }
         rest = tail.trim_start();
     }
@@ -511,7 +515,11 @@ pub(crate) fn check(example: &Example, dir: &Path) -> Result<(), String> {
     let run = support::Invocation::new(input, args).run(&exe, false);
     let stdout = String::from_utf8_lossy(&run.stdout);
     let stderr = String::from_utf8_lossy(&run.stderr);
-    let exit = if example.kind == Kind::Panics { 101 } else { 0 };
+    let exit = match example.kind {
+        Kind::Panics => 101,
+        Kind::Fails => 1,
+        Kind::Run | Kind::NoRun | Kind::Pending => 0,
+    };
     if run.status.code() != Some(exit) {
         return Err(format!(
             "the program should exit {exit}, and it gives {}\nstandard output:\n{stdout}\n\

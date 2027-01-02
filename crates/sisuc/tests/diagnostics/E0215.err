@@ -1,0 +1,14 @@
+error[E0215]: `?` works on a result or an optional, found `i64`
+ --> E0215.sisu:5:13
+  |
+5 |     let _ = 5?
+  |             ^ this is `i64`
+  |
+help: remove the `?`
+  |
+5 -     let _ = 5?
+5 +     let _ = 5
+  |
+
+sisu: 1 error
+sisu: for more on a code, run `sisu explain <code>`: E0215
