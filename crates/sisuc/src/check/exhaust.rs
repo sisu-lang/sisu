@@ -33,6 +33,7 @@ use std::rc::Rc;
 
 use rustc_hash::{FxHashMap, FxHashSet};
 
+use crate::diagnostic::CYCLE_SHOWN;
 use crate::number::IntType;
 use crate::source::Span;
 use crate::tir::{self, Type, TypeArgs, TypeKind};
@@ -42,6 +43,8 @@ thread_local! {
     /// How many stack nodes the solver has built on this thread (`push`), plus the width of each
     /// pattern it interns (`pat`).
     pub(super) static STEPS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    /// How many entries `record_root_enum_missing` inspects on this thread.
+    pub(super) static MISSING_STEPS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
 /// Adds `work` to `STEPS`.
@@ -66,11 +69,13 @@ pub(super) struct Report {
     pub(super) unreachable: Vec<Unreachable>,
 }
 
-/// A value (or list of missing top-level enum variants) no row matches.
+/// A value (or capped list of missing top-level enum variants) no row matches.
 pub(super) struct Missing {
-    /// One or more missing patterns, in declaration order: `["Green", "Blue"]`, `["Mul(_, _)"]`,
-    /// `["10..=255"]`.
+    /// Up to `CYCLE_SHOWN + 1` missing patterns, in declaration order: `["Green", "Blue"]`,
+    /// `["Mul(_, _)"]`, `["10..=255"]`.
     pub(super) patterns: Vec<String>,
+    /// Count of additional missing top-level variants beyond `patterns`.
+    pub(super) more: usize,
     /// The first row with the first missing value's variant at the top (an `|` by its first
     /// alternative with it): that pattern's span, the pattern, and its payload, which is all of
     /// that variant it covers.
@@ -151,20 +156,22 @@ pub(super) fn check(
     let missing = result.witness.map(|witness| {
         let top = solver.nodes[witness].pat;
         let partly = solver.partly(top, rows, &pats);
-        let (patterns, gap, guarded) = if let Some((patterns, guarded)) = solver.root_missing {
-            (patterns, false, guarded)
-        } else {
-            let (pattern, gap) = match (col, result.gap) {
-                (Col::Int(_) | Col::Char, Some((lo, hi))) => {
-                    (print_range(lo, hi, col == Col::Char), true)
-                }
-                (Col::Str, _) => (solver.print(top), true),
-                _ => (solver.print(top), false),
+        let (patterns, more, gap, guarded) =
+            if let Some((patterns, more, guarded)) = solver.root_missing {
+                (patterns, more, false, guarded)
+            } else {
+                let (pattern, gap) = match (col, result.gap) {
+                    (Col::Int(_) | Col::Char, Some((lo, hi))) => {
+                        (print_range(lo, hi, col == Col::Char), true)
+                    }
+                    (Col::Str, _) => (solver.print(top), true),
+                    _ => (solver.print(top), false),
+                };
+                (vec![pattern], 0, gap, result.guarded)
             };
-            (vec![pattern], gap, result.guarded)
-        };
         Missing {
             patterns,
+            more,
             partly,
             guarded,
             gap,
@@ -495,9 +502,9 @@ struct Solver<'a> {
     /// Each matrix solved so far whose rows or children's rows took an alternative's values, in
     /// the order they were solved, so a matrix comes after every child.
     taken: Vec<Taken>,
-    /// All missing top-level enum patterns from the root frame, in declaration order, with
-    /// whether any missing variant was only matched by a guarded arm.
-    root_missing: Option<(Vec<String>, bool)>,
+    /// Up to `CYCLE_SHOWN + 1` missing top-level enum patterns from the root frame, in declaration
+    /// order. Also records how many more variants are omitted and whether a guarded arm matched.
+    root_missing: Option<(Vec<String>, usize, bool)>,
 }
 
 /// Puts the expanded row `e` into the bucket of the constructor `key`, which comes `order`th,
@@ -1240,22 +1247,91 @@ impl Solver<'_> {
         solved
     }
 
-    /// Collects all missing top-level variants for a non-empty enum `match` at the root frame, in
-    /// variant declaration order, without adding solver `STEPS`.
+    /// Collects up to `CYCLE_SHOWN + 1` missing top-level variants at the root frame, in
+    /// declaration order, without scanning the whole enum. Work stays `O(frame.children.len() +
+    /// CYCLE_SHOWN)`, so `m` matches against an `n`-variant enum stay linear in source size.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "collects, caps, merges, and formats missing root enum variants in one linear pass"
+    )]
     fn record_root_enum_missing(&mut self, enum_id: usize, frame: &Frame) {
         let variants = &self.enums[enum_id].variants;
-        let mut mentioned = vec![false; variants.len()];
+        let mut mentioned =
+            FxHashSet::with_capacity_and_hasher(frame.children.len(), rustc_hash::FxBuildHasher);
         for child in &frame.children {
+            #[cfg(test)]
+            MISSING_STEPS.set(MISSING_STEPS.get() + 1);
             if child.bucket {
-                mentioned[child.order] = true;
+                mentioned.insert(child.order);
             }
         }
-        let mut by_variant: Vec<Option<String>> = vec![None; variants.len()];
+        let mut bucket_missing: Vec<(usize, StackId)> = Vec::new();
         let mut default_missing = false;
         let mut guarded = false;
         for &(order, child_idx, witness, child_guarded) in &frame.root_missing {
+            #[cfg(test)]
+            MISSING_STEPS.set(MISSING_STEPS.get() + 1);
             guarded |= child_guarded;
             if frame.children[child_idx].bucket {
+                bucket_missing.push((order, witness));
+            } else {
+                default_missing = true;
+            }
+        }
+        let unmentioned_count = if default_missing {
+            variants.len() - mentioned.len()
+        } else {
+            0
+        };
+        let total = bucket_missing.len() + unmentioned_count;
+        let (take, more) = if total <= CYCLE_SHOWN + 1 {
+            (total, 0)
+        } else {
+            (CYCLE_SHOWN, total - CYCLE_SHOWN)
+        };
+        // Keep only the lowest `take` bucket-missing variants (at most 6) in declaration order.
+        let mut top_buckets: Vec<(usize, StackId)> = Vec::with_capacity(take + 1);
+        for item in bucket_missing {
+            #[cfg(test)]
+            MISSING_STEPS.set(MISSING_STEPS.get() + 1);
+            let pos = top_buckets.partition_point(|&(ord, _)| ord < item.0);
+            if pos < take {
+                top_buckets.insert(pos, item);
+                top_buckets.truncate(take);
+            }
+        }
+        // Scan upward from 0 for at most `take` unmentioned variants: tests at most
+        // `mentioned.len() + take` indices regardless of `variants.len()`.
+        let mut top_unmentioned: Vec<usize> = Vec::with_capacity(take);
+        if default_missing {
+            for v in 0..variants.len() {
+                if top_unmentioned.len() == take {
+                    break;
+                }
+                #[cfg(test)]
+                MISSING_STEPS.set(MISSING_STEPS.get() + 1);
+                if !mentioned.contains(&v) {
+                    top_unmentioned.push(v);
+                }
+            }
+        }
+        // Merge the two sorted `<= take` lists in declaration order and format only `take` entries.
+        let mut patterns = Vec::with_capacity(take);
+        let (mut bi, mut ui) = (0, 0);
+        while patterns.len() < take {
+            let take_bucket = match (top_buckets.get(bi), top_unmentioned.get(ui)) {
+                (Some(&(bo, _)), Some(&uo)) => bo < uo,
+                (Some(_), None) => true,
+                (None, Some(_)) => false,
+                (None, None) => {
+                    unreachable!(
+                        "`record_root_enum_missing` should collect at least `take` missing variants"
+                    )
+                }
+            };
+            if take_bucket {
+                let (order, witness) = top_buckets[bi];
+                bi += 1;
                 let count = variants[order].fields.len();
                 let mut fields = Vec::with_capacity(count);
                 let mut rest = witness;
@@ -1270,27 +1346,21 @@ impl Solver<'_> {
                 } else {
                     format!("{name}({})", fields.join(", "))
                 };
-                by_variant[order] = Some(text);
+                patterns.push(text);
             } else {
-                default_missing = true;
+                let v = top_unmentioned[ui];
+                ui += 1;
+                let variant = &variants[v];
+                let text = if variant.fields.is_empty() {
+                    variant.name.clone()
+                } else {
+                    let wilds = vec!["_"; variant.fields.len()].join(", ");
+                    format!("{}({wilds})", variant.name)
+                };
+                patterns.push(text);
             }
         }
-        if default_missing {
-            for (v, variant) in variants.iter().enumerate() {
-                if !mentioned[v] {
-                    let name = &variant.name;
-                    let text = if variant.fields.is_empty() {
-                        name.clone()
-                    } else {
-                        let wilds = vec!["_"; variant.fields.len()].join(", ");
-                        format!("{name}({wilds})")
-                    };
-                    by_variant[v] = Some(text);
-                }
-            }
-        }
-        let patterns: Vec<String> = by_variant.into_iter().flatten().collect();
-        self.root_missing = Some((patterns, guarded));
+        self.root_missing = Some((patterns, more, guarded));
     }
 }
 
@@ -1636,6 +1706,52 @@ mod tests {
             .missing
             .expect("guarded match misses variants");
         assert_eq!(missing.patterns, ["Red", "Green", "Blue", "Yellow"]);
+        assert_eq!(missing.more, 0);
         assert!(missing.guarded);
+
+        // Seven missing variants cap at `CYCLE_SHOWN` (5) plus `more = 2`.
+        let many_src = "enum Eight { V0; V1; V2; V3; V4; V5; V6; V7 }\nfn t(e: Eight) -> i64 {\n    match e {\n        V0 => 1\n        _ => 0\n    }\n}\nfn main() {}";
+        let missing = report(many_src)
+            .missing
+            .expect("eight-variant match misses 7");
+        assert_eq!(missing.patterns, ["V1", "V2", "V3", "V4", "V5"]);
+        assert_eq!(missing.more, 2);
+
+        // Seven guarded bucket-missing variants also cap at 5 plus `more = 2` in declaration order.
+        let many_guarded = "enum Eight { V0; V1; V2; V3; V4; V5; V6; V7 }\nfn t(e: Eight, b: bool) -> i64 {\n    match e {\n        V7 if b => 7\n        V6 if b => 6\n        V5 if b => 5\n        V4 if b => 4\n        V3 if b => 3\n        V2 if b => 2\n        V1 if b => 1\n        V0 => 0\n        _ => 0\n    }\n}\nfn main() {}";
+        let missing = report(many_guarded)
+            .missing
+            .expect("guarded match misses 7 buckets");
+        assert_eq!(missing.patterns, ["V1", "V2", "V3", "V4", "V5"]);
+        assert_eq!(missing.more, 2);
+        assert!(missing.guarded);
+    }
+
+    #[test]
+    fn non_exhaustive_enum_should_scale_linearly_with_matches_and_variants() {
+        use std::fmt::Write as _;
+        crate::mir::tests::assert_near_linear_at(16, |n| {
+            let mut src = String::from("enum Big {\n");
+            for i in 0..n {
+                let _ = writeln!(src, "    V{i}");
+            }
+            src.push_str("}\n");
+            for i in 0..n {
+                let _ = write!(
+                    src,
+                    "fn f{i}(e: Big) -> i64 {{\n    match e {{\n        V0 => 1\n    }}\n}}\n"
+                );
+            }
+            src.push_str("fn main() {}\n");
+            MISSING_STEPS.set(0);
+            let (_, ds) = checked(&src);
+            assert_eq!(
+                ds.iter()
+                    .filter(|d| d.code() == crate::diagnostic::Code::NonExhaustive)
+                    .count(),
+                n
+            );
+            MISSING_STEPS.get()
+        });
     }
 }

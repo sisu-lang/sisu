@@ -1,20 +1,38 @@
 error[E0032]: expected a number or `string`, found `bool`
+ --> E0032-operator-types.sisu:3:11
+  |
+3 |     print(p + p)
+  |           ^
+
+error[E0032]: expected a number, found `string`
  --> E0032-operator-types.sisu:5:11
   |
-5 |     print(true + 1)
-  |           ^^^^
-
-error[E0032]: expected a number, found `bool`
- --> E0032-operator-types.sisu:6:11
-  |
-6 |     print(true * 1)
-  |           ^^^^
+5 |     print(s - s)
+  |           ^
 
 error[E0032]: expected a signed integer or float, found `bool`
- --> E0032-operator-types.sisu:7:12
+ --> E0032-operator-types.sisu:6:12
   |
-7 |     print(-true)
-  |            ^^^^
+6 |     print(-p)
+  |            ^
 
-sisu: 3 errors
+error[E0032]: expected a number, found `bool?`
+ --> E0032-operator-types.sisu:8:11
+  |
+8 |     print(o * 2)
+  |           ^
+
+error[E0032]: expected a number or `string`, found `bool`
+ --> E0032-operator-types.sisu:9:15
+  |
+9 |     print(1 + p)
+  |               ^
+
+error[E0032]: expected a number or `string`, found `bool`
+  --> E0032-operator-types.sisu:10:11
+   |
+10 |     print(p + 1)
+   |           ^
+
+sisu: 6 errors
 sisu: for more on a code, run `sisu explain <code>`: E0032

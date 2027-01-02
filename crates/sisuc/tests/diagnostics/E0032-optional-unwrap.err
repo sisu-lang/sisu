@@ -8,5 +8,25 @@ error[E0032]: expected `i64`, found `i64?`
   |
   = help: unwrap the optional with `??`, `if let`, or `let ... else`
 
-sisu: 1 error
+error[E0032]: expected `string`, found `string?`
+ --> E0032-optional-unwrap.sisu:9:17
+  |
+9 |     print("a" + m)
+  |           ---   ^ found `string?`
+  |           |
+  |           `+` joins this `string`
+  |
+  = help: unwrap the optional with `??`, `if let`, or `let ... else`
+
+error[E0032]: expected `string`, found `string?`
+  --> E0032-optional-unwrap.sisu:10:10
+   |
+10 |     s += m
+   |     -    ^ found `string?`
+   |     |
+   |     `+` joins this `string`
+   |
+   = help: unwrap the optional with `??`, `if let`, or `let ... else`
+
+sisu: 3 errors
 sisu: for more on a code, run `sisu explain <code>`: E0032

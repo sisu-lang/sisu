@@ -1,8 +1,11 @@
-// GIVEN boolean operands passed to `+`, `*` and unary `-`
-// WHEN `sisu check` runs on it
-// THEN it reports E0032 at 5:11, 6:11 and 7:12 with concise expected type categories
 fn main() {
-    print(true + 1)
-    print(true * 1)
-    print(-true)
+    let p = true
+    print(p + p)
+    let s = "x"
+    print(s - s)
+    print(-p)
+    let o: bool? = p
+    print(o * 2)
+    print(1 + p)
+    print(p + 1)
 }

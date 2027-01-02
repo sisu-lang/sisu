@@ -4401,15 +4401,7 @@ impl Checker<'_> {
     ) -> Diagnostic {
         let want = self.table.default_open(want);
         let got = self.table.default_open(got);
-        let optional_unwrap = if matches!(got.kind(), TypeKind::Optional(p) if p == want) {
-            if source.is_some_and(|e| self.can_fail(e)) {
-                OptionalUnwrap::Conversion
-            } else {
-                OptionalUnwrap::Plain
-            }
-        } else {
-            OptionalUnwrap::None
-        };
+        let optional_unwrap = optional_unwrap(want, got, source.is_some_and(|e| self.can_fail(e)));
         let want_name = self.want_name(span, want);
         let got_name = self.type_name(got);
         let same_iterator_name = self.same_iterator_name(want, got, &want_name, &got_name);
@@ -4464,6 +4456,19 @@ impl Checker<'_> {
             same_iterator_name,
         }
         .into()
+    }
+}
+
+/// Unwrap help when `got` is `want?` and `want` is expected.
+pub(super) fn optional_unwrap(want: Type, got: Type, conversion: bool) -> OptionalUnwrap {
+    if matches!(got.kind(), TypeKind::Optional(p) if p == want) {
+        if conversion {
+            OptionalUnwrap::Conversion
+        } else {
+            OptionalUnwrap::Plain
+        }
+    } else {
+        OptionalUnwrap::None
     }
 }
 

@@ -23,13 +23,20 @@ use super::{
 use super::{array, number, string};
 use crate::ast::{self, ExprKind};
 use crate::diagnostic::{
-    BlockBound, CalleeSignature, Code, Definition, Diagnostic, DiagnosticKind, MethodReceiver,
-    ReceiverArgument, Suggestion, TypeReceiver, alias, suggestion,
+    BlockBound, CYCLE_SHOWN, CalleeSignature, Code, Definition, Diagnostic, DiagnosticKind,
+    MethodReceiver, ReceiverArgument, Suggestion, TypeReceiver, alias, suggestion,
 };
 use crate::lang::{self, Dispatch};
 use crate::source::Span;
 use crate::symbol::Symbol;
 use crate::tir::{self, Type, TypeArgs, TypeKind};
+
+#[cfg(test)]
+thread_local! {
+    /// How many missing parameters `missing_params` has formatted on this thread.
+    pub(super) static MISSING_PARAM_STEPS: std::cell::Cell<usize> =
+        const { std::cell::Cell::new(0) };
+}
 
 /// Result of checking a `mut self` call's receiver place and optional class guard.
 pub(super) type ReceiverCheck =
@@ -2278,16 +2285,18 @@ impl Checker<'_> {
     /// arguments.
     pub(super) fn callee_signature(&self, func: tir::FuncId, found: usize) -> CalleeSignature {
         let sig = &self.signatures[func.0];
-        let missing = self.missing_params(
+        let (missing, omitted) = self.missing_params(
             &sig.params,
             &sig.modes,
             &sig.param_names,
             &sig.param_shown,
             found,
+            sig.header.in_prelude(),
         );
         CalleeSignature {
             span: sig.header,
             missing,
+            omitted,
         }
     }
 
@@ -2297,13 +2306,25 @@ impl Checker<'_> {
         req: &super::interface::RequirementInfo,
         found: usize,
     ) -> CalleeSignature {
-        let missing = self.missing_params(&req.params, &req.modes, &req.param_names, &[], found);
+        let (missing, omitted) = self.missing_params(
+            &req.params,
+            &req.modes,
+            &req.param_names,
+            &[],
+            found,
+            req.span.in_prelude(),
+        );
         CalleeSignature {
             span: req.span,
             missing,
+            omitted,
         }
     }
 
+    /// Formats up to `CYCLE_SHOWN + 1` omitted parameters and counts the rest. This keeps `m`
+    /// short calls to an `n`-parameter callee `O(m)` instead of `O(m * n)`. Prelude callees drop
+    /// uninstantiated generic or associated types so users never see an unexplained `T` or
+    /// `Self.Item`.
     fn missing_params(
         &self,
         params: &[Option<Type>],
@@ -2311,33 +2332,48 @@ impl Checker<'_> {
         names: &[ast::Ident],
         shown: &[Option<std::rc::Rc<str>>],
         found: usize,
-    ) -> Vec<String> {
-        if found >= params.len() {
-            return Vec::new();
+        in_prelude: bool,
+    ) -> (Vec<String>, usize) {
+        let total = params.len().saturating_sub(found);
+        if total == 0 {
+            return (Vec::new(), 0);
         }
-        params
+        let (take, omitted) = if total <= CYCLE_SHOWN + 1 {
+            (total, 0)
+        } else {
+            (CYCLE_SHOWN, total - CYCLE_SHOWN)
+        };
+        let missing = params
             .iter()
             .zip(modes)
             .zip(names)
             .enumerate()
             .skip(found)
+            .take(take)
             .map(|(i, ((&param, &mode), ident))| {
+                #[cfg(test)]
+                MISSING_PARAM_STEPS.set(MISSING_PARAM_STEPS.get() + 1);
                 let name = ident.name.as_str();
                 let mode = match mode {
                     ast::ParamMode::Plain => "",
                     ast::ParamMode::Mut => "mut ",
                     ast::ParamMode::Move => "move ",
                 };
-                let ty = shown
-                    .get(i)
-                    .and_then(|s| s.as_deref().map(str::to_string))
-                    .or_else(|| param.map(|ty| self.type_name(ty)));
-                match ty {
+                let hide_type =
+                    in_prelude && param.is_some_and(|ty| ty.has_param() || ty.has_assoc());
+                let ty = (!hide_type).then(|| {
+                    shown
+                        .get(i)
+                        .and_then(|s| s.as_deref().map(str::to_string))
+                        .or_else(|| param.map(|ty| self.type_name(ty)))
+                });
+                match ty.flatten() {
                     Some(ty) => format!("{mode}{name}: {ty}"),
                     None => format!("{mode}{name}"),
                 }
             })
-            .collect()
+            .collect();
+        (missing, omitted)
     }
 
     /// A call at `span` of the method `name` that wants `want` arguments and has the wrong count:

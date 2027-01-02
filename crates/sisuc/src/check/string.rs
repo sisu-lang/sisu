@@ -392,7 +392,7 @@ impl Checker<'_> {
                 lhs: operand(lhs),
                 rhs: operand(rhs),
             }),
-            optional_unwrap: crate::diagnostic::OptionalUnwrap::None,
+            optional_unwrap: super::optional_unwrap(Type::STRING, got, false),
             layers: false,
             same_iterator_name: false,
         }

@@ -2065,33 +2065,31 @@ fn unclosed_at_end(open: &[Open], diagnostics: &[Diagnostic]) -> Option<Open> {
 
 /// The first top-level item keyword after an unclosed `{` at `at` that starts its own line at or
 /// outside the opener's indentation. Indented methods inside a struct/enum/interface/extend body
-/// are deeper than the opener and skipped.
+/// are deeper than the opener and skipped. Scans only each inter-token gap so the walk stays
+/// linear in `source.len()`.
 fn next_item_before_close(source: &str, tokens: &[Token], at: Span) -> Option<Span> {
     let bytes = source.as_bytes();
-    let line_indent = |pos: usize| -> Option<usize> {
-        let start = bytes[..pos]
-            .iter()
-            .rposition(|&b| b == b'\n')
-            .map_or(0, |nl| nl + 1);
-        let prefix = &bytes[start..pos];
-        prefix
-            .iter()
-            .all(|&b| b == b' ' || b == b'\t')
-            .then_some(prefix.len())
-    };
     let open_line_start = bytes[..at.start()]
         .iter()
-        .rposition(|&b| b == b'\n')
+        .rposition(|&b| {
+            #[cfg(test)]
+            BACK_SCANNED.set(BACK_SCANNED.get() + 1);
+            b == b'\n'
+        })
         .map_or(0, |nl| nl + 1);
     let open_indent = bytes[open_line_start..at.start()]
         .iter()
         .take_while(|&&b| b == b' ' || b == b'\t')
         .count();
+    let mut prev_end = at.end();
     for token in tokens {
-        if token.span.start() <= at.end() {
+        if token.span.start() <= at.end() || token.kind == TokenKind::Newline {
             continue;
         }
-        if matches!(
+        let gap_start = prev_end.min(token.span.start());
+        let gap = &bytes[gap_start..token.span.start()];
+        prev_end = prev_end.max(token.span.end());
+        if !matches!(
             token.kind,
             TokenKind::Fn
                 | TokenKind::Struct
@@ -2100,10 +2098,18 @@ fn next_item_before_close(source: &str, tokens: &[Token], at: Span) -> Option<Sp
                 | TokenKind::Extend
                 | TokenKind::Const
                 | TokenKind::Type
-        ) && let Some(indent) = line_indent(token.span.start())
-            && indent <= open_indent
-        {
-            return Some(token.span);
+        ) {
+            continue;
+        }
+        if let Some(nl) = gap.iter().rposition(|&b| {
+            #[cfg(test)]
+            BACK_SCANNED.set(BACK_SCANNED.get() + 1);
+            b == b'\n'
+        }) {
+            let prefix = &gap[nl + 1..];
+            if prefix.iter().all(|&b| b == b' ' || b == b'\t') && prefix.len() <= open_indent {
+                return Some(token.span);
+            }
         }
     }
     None
@@ -6592,7 +6598,17 @@ mod tests {
         assert_eq!(err.code(), Code::UnclosedBracket);
         assert_eq!(err.secondary(), []);
 
-        // Tab indentation and an inline `fn` after `;` exercise the tab and non-line-start paths.
+        // Space-indented opener, tab-indented opener, and inline `fn` after `;`.
+        let space_indented = "    fn foo() {\n        let x = 1\n    fn bar() {}\n";
+        let err = lex(space_indented).expect_err("unclosed space-indented brace should fail");
+        assert_eq!(err.code(), Code::UnclosedBracket);
+        let secondary: Vec<_> = err
+            .secondary()
+            .iter()
+            .map(|(s, _)| line_col(space_indented, s.start()))
+            .collect();
+        assert_eq!(secondary, [(3, 5)]);
+
         let tab_and_inline = "\tfn foo() {\n\t\tlet x = 1; fn inline_fn() {}\n\tfn bar() {}\n";
         let err = lex(tab_and_inline).expect_err("unclosed tabbed brace should fail");
         assert_eq!(err.code(), Code::UnclosedBracket);
@@ -6603,8 +6619,22 @@ mod tests {
             .collect();
         assert_eq!(secondary, [(3, 2)]);
 
-        let unclosed_paren = "fn main() {\n    print(1\n}\nfn bar() {}\n";
+        // Unclosed `(` must not attach the next-item label intended for `{`.
+        let unclosed_paren = "fn a() {\n    print(1\n\nfn main() {}\n";
         let err = lex(unclosed_paren).expect_err("unclosed paren should fail");
-        assert_eq!(err.code(), Code::UnexpectedClosingBracket);
+        assert_eq!(err.code(), Code::UnclosedBracket);
+        assert_eq!(err.secondary(), []);
+    }
+
+    #[test]
+    fn next_item_before_close_should_scan_linearly_on_one_line() {
+        crate::mir::tests::assert_near_linear_at(64, |n| {
+            let src = format!("fn f() {{ {}", "fn ".repeat(n));
+            BACK_SCANNED.set(0);
+            let err = lex(&src).expect_err("unclosed brace should fail");
+            assert_eq!(err.code(), Code::UnclosedBracket);
+            assert_eq!(err.secondary(), []);
+            BACK_SCANNED.get()
+        });
     }
 }

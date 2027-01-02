@@ -568,6 +568,10 @@ impl Checker<'_> {
 
     /// Reports what `report` found on the `arms` of the `match` whose keyword is at `keyword`
     /// and `}` at `close`, and clears `reachable` for each arm that no value reaches.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "reports unreachable arms and non-exhaustive missing variants for one match"
+    )]
     fn report_coverage(
         &mut self,
         keyword: Span,
@@ -685,6 +689,7 @@ impl Checker<'_> {
         });
         self.error(DiagnosticKind::NonExhaustive {
             missing: missing.patterns,
+            more: missing.more,
             partly: missing.partly,
             guarded: missing.guarded,
             gap: missing.gap,

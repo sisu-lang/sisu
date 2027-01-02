@@ -460,11 +460,7 @@ impl Checker<'_> {
             origin: None,
             fix: (printed && self.one_line(arg.span))
                 .then_some(MismatchFix::WrapInString(arg.span)),
-            optional_unwrap: if matches!(got.kind(), TypeKind::Optional(p) if p == Type::STRING) {
-                crate::diagnostic::OptionalUnwrap::Plain
-            } else {
-                crate::diagnostic::OptionalUnwrap::None
-            },
+            optional_unwrap: super::optional_unwrap(Type::STRING, got, false),
             layers: false,
             same_iterator_name: false,
         });

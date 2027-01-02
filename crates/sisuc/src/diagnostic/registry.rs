@@ -1731,18 +1731,20 @@ pub(crate) enum DiagnosticKind {
         found: String,
         at: Span,
     },
-    /// The `match` whose keyword is at `at`, which does not cover `missing` (one or more
-    /// patterns). `partly` is the first arm with `missing`'s first variant at the top: its span,
-    /// its pattern and its payload. `guarded` is whether a guarded arm may not match it. `gap` is
-    /// whether it is a gap in an integer, `char` or `string` type, which only `_ =>` closes.
-    /// The fix writes an arm for each entry in `missing`, indented by `indent`, in place of
-    /// `insert`: an empty span, or the space between the last arm and a `}` on its line. `insert`
-    /// is `None`, and the report has no fix, when the last arm ends in an open range: a line break
-    /// after it does not end the arm. The arm is `_ =>` when `gap`, or when `missing` is `["_"]`,
-    /// an empty `match`: neither has a pattern of its own. `close` is the indentation of that `}`,
-    /// which the fix moves to a line of its own.
+    /// The `match` whose keyword is at `at`, which does not cover `missing` (up to
+    /// `CYCLE_SHOWN + 1` patterns, plus `more` additional omitted variants). `partly` is the first
+    /// arm with `missing`'s first variant at the top: its span, its pattern and its payload.
+    /// `guarded` is whether a guarded arm may not match it. `gap` is whether it is a gap in an
+    /// integer, `char` or `string` type, which only `_ =>` closes. The fix writes an arm for each
+    /// entry in `missing`, indented by `indent`, in place of `insert`: an empty span, or the space
+    /// between the last arm and a `}` on its line. `insert` is `None`, and the report has no fix,
+    /// when the last arm ends in an open range: a line break after it does not end the arm. The
+    /// arm is `_ =>` when `gap`, or when `missing` is `["_"]`, an empty `match`: neither has a
+    /// pattern of its own. `close` is the indentation of that `}`, which the fix moves to a line of
+    /// its own.
     NonExhaustive {
         missing: Vec<String>,
+        more: usize,
         partly: Option<(Span, String, String)>,
         guarded: bool,
         gap: bool,
@@ -2371,7 +2373,7 @@ fn listed(names: &[String], last: &str) -> String {
 
 /// The most entries of a cycle that a diagnostic shows. A cycle of one more entry shows all, as
 /// "and 1 more" is no shorter than the entry.
-const CYCLE_SHOWN: usize = 5;
+pub(crate) const CYCLE_SHOWN: usize = 5;
 
 /// The first `CYCLE_SHOWN` of the entries of a cycle and the number left out, when the cycle is
 /// longer than `CYCLE_SHOWN + 1`; else all of them and none.
@@ -2382,15 +2384,20 @@ fn cycle_shown<T>(entries: &[T]) -> (&[T], usize) {
     (&entries[..CYCLE_SHOWN], entries.len() - CYCLE_SHOWN)
 }
 
+/// Formats `shown` in backticks, with `"and {more} more"` when `more > 0`.
+fn listed_capped(shown: &[String], more: usize) -> String {
+    if more == 0 {
+        return listed(shown, "and");
+    }
+    let shown: Vec<_> = shown.iter().map(|name| format!("`{name}`")).collect();
+    format!("{} and {more} more", shown.join(", "))
+}
+
 /// The names of a cycle in backticks, as `listed` with "and" gives them, cut as `cycle_shown`
 /// does: "`a`, `b`, `c`, `d`, `e` and 3 more".
 fn cycle_listed(names: &[String]) -> String {
     let (shown, more) = cycle_shown(names);
-    if more == 0 {
-        return listed(names, "and");
-    }
-    let shown: Vec<_> = shown.iter().map(|name| format!("`{name}`")).collect();
-    format!("{} and {more} more", shown.join(", "))
+    listed_capped(shown, more)
 }
 
 /// `n` with a comma before each group of three digits: `100000` is `100,000`.
@@ -2718,8 +2725,10 @@ pub(crate) enum OptionalUnwrap {
 pub(crate) struct CalleeSignature {
     /// The callee's header span (in user code, or in the prelude).
     pub(crate) span: Span,
-    /// Formatted omitted parameters (`times: i64`, `mut x: i64`) when `found < want`.
+    /// Up to `CYCLE_SHOWN + 1` formatted omitted parameters (`times: i64`, `mut x: i64`).
     pub(crate) missing: Vec<String>,
+    /// Count of omitted parameters beyond `missing`.
+    pub(crate) omitted: usize,
 }
 
 /// Where a mismatch's expected type came from: the fact that the report names.
@@ -8029,18 +8038,29 @@ impl From<DiagnosticKind> for Diagnostic {
                 };
                 let d = Diagnostic::coded(code, at, message);
                 match callee {
-                    Some(CalleeSignature { span, missing }) if span.in_prelude() => {
+                    Some(CalleeSignature {
+                        span,
+                        missing,
+                        omitted,
+                    }) if span.in_prelude() => {
                         if missing.is_empty() {
                             d
                         } else {
-                            d.with_note(format!("missing {}", cycle_listed(&missing)))
+                            d.with_note(format!("missing {}", listed_capped(&missing, omitted)))
                         }
                     }
-                    Some(CalleeSignature { span, missing }) => {
+                    Some(CalleeSignature {
+                        span,
+                        missing,
+                        omitted,
+                    }) => {
                         let label = if missing.is_empty() {
                             "defined here".to_string()
                         } else {
-                            format!("defined here; missing {}", cycle_listed(&missing))
+                            format!(
+                                "defined here; missing {}",
+                                listed_capped(&missing, omitted)
+                            )
                         };
                         d.with_secondary(span, label)
                     }
@@ -9444,6 +9464,7 @@ impl From<DiagnosticKind> for Diagnostic {
             ),
             DiagnosticKind::NonExhaustive {
                 missing,
+                more,
                 partly,
                 guarded,
                 gap,
@@ -9452,7 +9473,7 @@ impl From<DiagnosticKind> for Diagnostic {
                 indent,
                 close,
             } => {
-                let names = cycle_listed(&missing);
+                let names = listed_capped(&missing, more);
                 let d = Diagnostic::coded(code, at, format!("`match` does not cover {names}"));
                 let d = if guarded {
                     d.with_label("a guarded arm may not match")
@@ -9478,7 +9499,7 @@ impl From<DiagnosticKind> for Diagnostic {
                     } else {
                         (
                             missing.iter().map(String::as_str).collect(),
-                            format!("add arms for {names}"),
+                            format!("add arms for {}", listed(&missing, "and")),
                         )
                     };
                 let mut arms = String::new();

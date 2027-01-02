@@ -1497,7 +1497,7 @@ impl Checker<'_> {
     /// - Arithmetic on a type parameter lacks the operator.
     /// - `+` with a `string`: each operand of another type is reported against `string`.
     /// - A `char` beside a number in a comparison: the number is reported against `char`.
-    /// - Arithmetic on a type it does not take: the list of the types it takes.
+    /// - Arithmetic on a type it does not take: the operator's expected type category.
     /// - A `X?` of a type `X` that the operator takes: "expected `X`".
     /// - In a conflict of a comparison, a type parameter beside another type: E0047.
     #[expect(
@@ -4952,7 +4952,7 @@ impl Operator {
         }
     }
 
-    /// The types the operator takes, in the order a mismatch lists them.
+    /// The types the operator takes.
     pub(super) fn takes(self) -> &'static [Type] {
         const COMPARE_TYPES: [Type; NumberType::ACTIVE.len() + 2] =
             active_with(&[Type::CHAR, Type::STRING]);

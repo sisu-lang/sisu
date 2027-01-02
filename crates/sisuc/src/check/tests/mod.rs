@@ -4030,15 +4030,6 @@ fn argument_count_should_attach_callee_signature_and_prelude_note() {
         .collect();
     assert_eq!(counts, [(5, 5), (6, 5)]);
 
-    // Optional `string?` passed to `panic` gets unwrap help; nearby `fn rang` overrides `range`.
-    let panic_opt = "fn f(s: string?) {\n    panic(s)\n}\nfn main() {}\n";
-    let d = diagnostic(panic_opt, Code::Mismatch, (2, 11, "s"), &[]);
-    assert!(d.help().is_some());
-
-    let rang_near = "fn rang(n: i64) -> i64 { n }\nfn main() {\n    print(range(3))\n}\n";
-    let d = diagnostic(rang_near, Code::FunctionNotFound, (3, 11, "range"), &[]);
-    assert_eq!(d.fixes().len(), 1);
-
     // Prelude method: never points into the prelude; emits a note when parameters are omitted.
     let (_, ds) = checked_with(
         PRELUDE_SOURCE,
@@ -4061,4 +4052,34 @@ fn argument_count_should_attach_callee_signature_and_prelude_note() {
     assert_eq!(d.code(), Code::ArgumentCount);
     assert_eq!(d.secondary(), []);
     assert_eq!(d.notes().len(), 0);
+}
+
+#[test]
+fn argument_count_should_scale_linearly_with_calls_and_params() {
+    crate::mir::tests::assert_near_linear_at(16, |n| {
+        let params: String = (0..n)
+            .map(|i| format!("p{i}: i64"))
+            .collect::<Vec<_>>()
+            .join(", ");
+        let calls: String = (0..n).map(|_| "    g()\n".to_string()).collect();
+        let src = format!("fn g({params}) {{}}\nfn main() {{\n{calls}}}\n");
+        call::MISSING_PARAM_STEPS.set(0);
+        let ds = diags(&src);
+        assert_eq!(ds.len(), n);
+        call::MISSING_PARAM_STEPS.get()
+    });
+}
+
+#[test]
+fn panic_with_optional_string_should_get_unwrap_help() {
+    let src = "fn f(s: string?) {\n    panic(s)\n}\nfn main() {}\n";
+    let d = diagnostic(src, Code::Mismatch, (2, 11, "s"), &[]);
+    assert!(d.help().is_some());
+}
+
+#[test]
+fn nearby_function_name_should_override_foreign_range_help() {
+    let src = "fn rang(n: i64) -> i64 { n }\nfn main() {\n    print(range(3))\n}\n";
+    let d = diagnostic(src, Code::FunctionNotFound, (3, 11, "range"), &[]);
+    assert_eq!(d.fixes().len(), 1);
 }

@@ -5,6 +5,8 @@ error[E0032]: expected `string`, found `string?`
   |     ^^^^^    --- `+` joins this `string`
   |     |
   |     found `string?`
+  |
+  = help: unwrap the optional with `??`, `if let`, or `let ... else`
 
 error[E0032]: expected `string`, found `string?`
  --> E0032-compound-element.sisu:5:5
@@ -13,6 +15,8 @@ error[E0032]: expected `string`, found `string?`
   |     ^    --- `+` joins this `string`
   |     |
   |     found `string?`
+  |
+  = help: unwrap the optional with `??`, `if let`, or `let ... else`
 
 error[E0032]: expected a number, found `string?`
  --> E0032-compound-element.sisu:6:5

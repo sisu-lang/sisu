@@ -11,6 +11,8 @@ error[E0032]: expected `string`, found `string?`
   |
 5 |     zs[0] += true
   |     ^^^^^
+  |
+  = help: unwrap the optional with `??`, `if let`, or `let ... else`
 
 sisu: 2 errors
 sisu: for more on a code, run `sisu explain <code>`: E0032

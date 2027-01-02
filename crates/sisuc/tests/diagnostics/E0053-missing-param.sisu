@@ -1,10 +1,18 @@
-// GIVEN calls to `greet` with too few arguments at 8:11 and too many arguments at 9:11
+// GIVEN calls to `greet` and `bump` with wrong argument counts at 15:11, 16:11 and 17:5
 // WHEN `sisu check` runs on it
-// THEN it reports E0053 at 8:11 and 9:11 with a secondary span on `greet`'s signature
+// THEN it reports E0053 at 15:11, 16:11 and 17:5 with signature labels naming `mut` and `move` parameters
+struct Box: NoCopy {
+    v: i64
+}
 fn greet(name: string, times: i64) -> string {
     name
+}
+fn bump(a: i64, mut n: i64, move b: Box) {
+    n += a + b.v
+    print(n)
 }
 fn main() {
     print(greet("Ada"))
     print(greet("Ada", 2, 3))
+    bump(1)
 }
