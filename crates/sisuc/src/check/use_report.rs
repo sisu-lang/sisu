@@ -236,8 +236,6 @@ impl Checker<'_> {
             | ExprKind::FromChars(_)
             | ExprKind::Math { .. }
             | ExprKind::Unary { .. }
-            | ExprKind::Fail { .. }
-            | ExprKind::Try { .. }
             | ExprKind::Move { .. }
             | ExprKind::Pop { .. }
             | ExprKind::Binary { .. }
@@ -688,8 +686,6 @@ impl Checker<'_> {
             | ExprKind::FromChars(_)
             | ExprKind::Math { .. }
             | ExprKind::Unary { .. }
-            | ExprKind::Fail { .. }
-            | ExprKind::Try { .. }
             | ExprKind::Move { .. }
             | ExprKind::Pop { .. }
             | ExprKind::Binary { .. }

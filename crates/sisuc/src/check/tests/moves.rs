@@ -3087,9 +3087,7 @@ fn every_multi_operand_read_expr_kind_should_be_classified_for_held_overlap() {
             | ExprKind::Break { .. }
             | ExprKind::Continue { .. }
             | ExprKind::Return(_)
-            | ExprKind::Pop { .. }
-            | ExprKind::Fail { .. }
-            | ExprKind::Try { .. } => HeldReadClass::SingleOrLeaf,
+            | ExprKind::Pop { .. } => HeldReadClass::SingleOrLeaf,
         }
     }
 

@@ -839,6 +839,8 @@ class ScalingTest(unittest.TestCase):
             ("side-by-side sum", 100),
             ("result fallbacks", 100),
             ("asserts", 250),
+            ("question chain", 250),
+            ("questions side by side", 250),
         ]
         self.assertEqual([(name, n) for name, (n, _) in sc.SHAPES.items()], sizes)
 
@@ -958,6 +960,8 @@ class ScalingTest(unittest.TestCase):
             "side-by-side sum": (lambda t: t.count("xs.sum()"), 1),
             "result fallbacks": (lambda t: t.count("??"), 1),
             "asserts": (lambda t: t.count("assert(val(n) != 1"), 0),
+            "question chain": (lambda t: t.count(")? + 1"), 0),
+            "questions side by side": (lambda t: t.count("total += step("), 1),
         }
         self.assertEqual(list(parts), list(sc.SHAPES))
         for name, (_, make) in sc.SHAPES.items():

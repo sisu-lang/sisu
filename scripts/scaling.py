@@ -99,6 +99,8 @@ O2_SHAPES = (
     "filter count chain",
     "side-by-side sum",
     "result fallbacks",
+    "question chain",
+    "questions side by side",
 )
 # The shapes whose programs are errors, so that nothing after `check` runs for them. The value
 # is the error code that each of their programs above size 0 must give.
@@ -1362,6 +1364,59 @@ def result_fallbacks(k: int) -> str:
     )
 
 
+def question_chain(k: int) -> str:
+    """Return a program with a chain of `k + 1` result functions linked by `?`."""
+    funs = [
+        (
+            "@noinline\n"
+            f"fn step{tag(0)}(n: i64) -> i64 | string {{\n"
+            "    if n < 0 {\n"
+            '        fail "neg"\n'
+            "    }\n"
+            "    n + 1\n"
+            "}\n"
+        )
+    ]
+    funs += [
+        f"@noinline\nfn step{tag(i)}(n: i64) -> i64 | string {{\n    step{tag(i - 1)}(n)? + 1\n}}\n"
+        for i in range(1, k + 1)
+    ]
+    return (
+        "\n".join(funs)
+        + "\nfn main(args: [string]) {\n"
+        + f"    match step{tag(k)}(args.len()) {{\n"
+        + '        Ok(v) => print("{v}")\n'
+        + "        Err(e) => eprint(e)\n"
+        + "    }\n"
+        + "}\n"
+    )
+
+
+def questions_side_by_side(k: int) -> str:
+    """Return a program whose `run` executes `k + 1` side-by-side `step(...) ?` calls."""
+    lines = "".join(f"    total += step(n + {tag(i)})?\n" for i in range(k + 1))
+    return (
+        "@noinline\n"
+        "fn step(n: i64) -> i64 | string {\n"
+        "    if n < 0 {\n"
+        '        fail "neg"\n'
+        "    }\n"
+        "    n\n"
+        "}\n\n"
+        "fn run(n: i64) -> i64 | string {\n"
+        "    let mut total = 0\n"
+        f"{lines}"
+        "    total\n"
+        "}\n\n"
+        "fn main(args: [string]) {\n"
+        "    match run(args.len()) {\n"
+        '        Ok(v) => print("{v}")\n'
+        "        Err(e) => eprint(e)\n"
+        "    }\n"
+        "}\n"
+    )
+
+
 def asserts(k: int) -> str:
     """Return a program whose `main` runs `k` comparison `assert` statements side by side."""
     # Exercises comparison `assert` branches and cold failure formatting at -O2.
@@ -1473,6 +1528,8 @@ SHAPES = {
     "side-by-side sum": (100, side_by_side_sum),
     "result fallbacks": (100, result_fallbacks),
     "asserts": (250, asserts),
+    "question chain": (250, question_chain),
+    "questions side by side": (250, questions_side_by_side),
 }
 
 

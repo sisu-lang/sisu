@@ -2300,7 +2300,6 @@ impl MoveWalker<'_, '_> {
             ExprKind::StructField { base, .. }
             | ExprKind::Wrap(base)
             | ExprKind::ToAny(base)
-            | ExprKind::Try { value: base, .. }
             | ExprKind::Convert { operand: base, .. }
             | ExprKind::Print { operand: base, .. }
             | ExprKind::Dbg { operand: base, .. }
@@ -2545,10 +2544,6 @@ impl MoveWalker<'_, '_> {
                 if let Some(v) = val {
                     self.prepass_expr(v, state);
                 }
-                state.set_diverged(true);
-            }
-            ExprKind::Fail { value, .. } => {
-                self.prepass_expr(value, state);
                 state.set_diverged(true);
             }
             ExprKind::Block(block) => self.prepass_block_in(block, state),
@@ -3305,7 +3300,9 @@ impl MoveWalker<'_, '_> {
                 cover,
                 ..
             } => {
-                if cover
+                if self.checker.body.memos.try_matches.contains(&expr.span) {
+                    self.walk_try(scrutinee, arms, expr.span);
+                } else if cover
                     .as_deref()
                     .is_some_and(|c| c.origin == tir::CoverOrigin::Coalesce)
                     && let [ok_arm, err_arm] = arms.as_slice()
@@ -3340,19 +3337,17 @@ impl MoveWalker<'_, '_> {
             }
             ExprKind::Return(val) => {
                 if let Some(v) = val {
-                    self.walk_expr(v, Demand::Return);
+                    if self.checker.body.memos.fail_returns.contains(&expr.span)
+                        && let ExprKind::Variant { args, .. } = &v.kind
+                        && let [arg] = args.as_slice()
+                    {
+                        self.walk_expr(arg, Demand::Return);
+                    } else {
+                        self.walk_expr(v, Demand::Return);
+                    }
                 }
                 self.check_mut_param_exits(expr.span);
                 self.diverged = true;
-            }
-            ExprKind::Fail { value, .. } => {
-                self.walk_expr(value, Demand::Return);
-                self.check_mut_param_exits(expr.span);
-                self.diverged = true;
-            }
-            ExprKind::Try { value, .. } => {
-                self.walk_expr(value, Demand::OwnPostfix);
-                self.walk_branch(|this| this.check_mut_param_exits(expr.span), |_| {});
             }
             ExprKind::Block(block) => {
                 let is_spill_block = !block.stmts.is_empty()
@@ -4195,6 +4190,28 @@ impl MoveWalker<'_, '_> {
         }
     }
 
+    fn walk_try(&mut self, scrutinee: &Expr, arms: &[tir::Arm], span: Span) {
+        self.walk_expr(scrutinee, Demand::OwnPostfix);
+        for arm in arms {
+            for &b in &arm.bindings {
+                let bind_root = self.empty.get_root(b);
+                self.empty.clear_subtree(bind_root);
+                self.roles[b.0] = LocalRole::OwnedBinding;
+            }
+        }
+        // The failure arm returns, so check `mut` exits on that branch only.
+        self.walk_branch(
+            |this| {
+                if let Some(err_arm) = arms.get(1) {
+                    this.walk_block(&err_arm.body, Demand::Return);
+                } else {
+                    this.check_mut_param_exits(span);
+                }
+            },
+            |_| {},
+        );
+    }
+
     fn walk_result_coalesce(&mut self, scrutinee: &Expr, bind: LocalId, else_block: &Block) {
         let ok_move_only = self.is_move_only(self.func.locals[bind.0].ty);
         self.walk_expr(
@@ -4798,8 +4815,6 @@ impl UseIndexBuilder<'_> {
                 | ExprKind::Panic(operand)
                 | ExprKind::Wrap(operand)
                 | ExprKind::ToAny(operand)
-                | ExprKind::Fail { value: operand, .. }
-                | ExprKind::Try { value: operand, .. }
                 | ExprKind::Len(operand)
                 | ExprKind::Chars(operand)
                 | ExprKind::Bytes(operand)

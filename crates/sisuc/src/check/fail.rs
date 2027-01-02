@@ -6,14 +6,65 @@ use super::{Checked, Checker, Expectation, Poisoned};
 use crate::ast;
 use crate::diagnostic::{CannotFailTarget, DiagnosticKind, NoConversionHelp};
 use crate::source::Span;
-use crate::tir::{self, ConformanceRef, FailConversion, Type, TypeArgs, TypeKind};
+use crate::symbol::Symbol;
+use crate::tir::{self, InterfaceId, Type, TypeArgs, TypeKind};
 
 /// How a failure converts from the operand's error type to the enclosing function's error type.
-pub(super) use crate::tir::FailConversion as Conversion;
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Conversion {
+    Same,
+    Convert(InterfaceId, Type),
+}
 
-/// Returned by [`Checker::conversion`] when no conversion rule applies.
+/// Returned by [`Checker::fail_conversion`] when no conversion rule applies.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) struct NoConversion;
+
+fn try_arm(
+    kind: tir::PatternKind,
+    bindings: Vec<tir::LocalId>,
+    val: tir::Expr,
+    body_ty: Type,
+    span: Span,
+) -> tir::Arm {
+    tir::Arm {
+        pattern: tir::Pattern { kind, span },
+        bindings,
+        guard: None,
+        body: tir::Block {
+            stmts: Vec::new(),
+            value: Some(Box::new(val)),
+            ty: body_ty,
+        },
+        reachable: true,
+        made: false,
+        cover_arm: None,
+        cover_guard_false: None,
+        cover_span: None,
+        cover_guard_if: None,
+    }
+}
+
+/// Converts a failure expression according to `conv` on the failure path only.
+fn lower_fail_conversion(value: tir::Expr, conv: Conversion, span: Span) -> tir::Expr {
+    match conv {
+        Conversion::Same => value,
+        Conversion::Convert(interface, to) => {
+            let from = value.ty;
+            tir::Expr::new(
+                tir::ExprKind::InterfaceCall {
+                    interface,
+                    iargs: TypeArgs::intern(&[from, to]),
+                    method: 0,
+                    types: TypeArgs::NONE,
+                    args: vec![value],
+                },
+                to,
+                span,
+            )
+        }
+    }
+}
 
 impl Checker<'_> {
     /// Checks whether a failure of type `from` converts to the enclosing error type `to`.
@@ -26,16 +77,151 @@ impl Checker<'_> {
         let from = self.table.resolve(from);
         let to = self.table.resolve(to);
         if from == to {
-            return Ok(FailConversion::Same);
+            return Ok(Conversion::Same);
         }
         let iface = self.lang.convert;
         if self.conforms(from, iface, TypeArgs::intern(&[to])) {
-            return Ok(FailConversion::Convert(ConformanceRef {
-                interface: iface,
-                to,
-            }));
+            return Ok(Conversion::Convert(iface, to));
         }
         Err(NoConversion)
+    }
+
+    /// Lowers `fail value` to `return Err(conv(value))`, typed `never`.
+    fn lower_fail(
+        &mut self,
+        value: tir::Expr,
+        conv: Conversion,
+        ret: Type,
+        span: Span,
+    ) -> tir::Expr {
+        let Some((result_id, err_variant)) = self.result_variant(Symbol::ERR) else {
+            unreachable!("a value of type `Result` should come with the prelude's `Ok` and `Err`")
+        };
+        let converted = lower_fail_conversion(value, conv, span);
+        let err_val = tir::Expr::new(
+            tir::ExprKind::Variant {
+                id: result_id,
+                variant: err_variant,
+                args: vec![converted],
+            },
+            ret,
+            span,
+        );
+        self.body.memos.fail_returns.insert(span);
+        tir::Expr::new(
+            tir::ExprKind::Return(Some(Box::new(err_val))),
+            Type::NEVER,
+            span,
+        )
+    }
+
+    /// Lowers `value?` on a result to `match value { Ok(v) => v, Err(e) => return Err(conv(e)) }`.
+    fn lower_try_result(
+        &mut self,
+        value: tir::Expr,
+        conv: Conversion,
+        ok: Type,
+        err: Type,
+        ret: Type,
+        span: Span,
+    ) -> tir::Expr {
+        let (Some((_, ok_variant)), Some((_, err_variant))) = (
+            self.result_variant(Symbol::OK),
+            self.result_variant(Symbol::ERR),
+        ) else {
+            unreachable!("a value of type `Result` should come with the prelude's `Ok` and `Err`")
+        };
+        let ok_bind = self.fresh(ok);
+        let err_bind = self.fresh(err);
+        let ok_arm = try_arm(
+            tir::PatternKind::Variant {
+                variant: ok_variant,
+                fields: vec![tir::Pattern {
+                    kind: tir::PatternKind::Bind(ok_bind),
+                    span,
+                }],
+            },
+            vec![ok_bind],
+            tir::Expr::new(tir::ExprKind::Local(ok_bind), ok, span),
+            ok,
+            span,
+        );
+        let err_local = tir::Expr::new(tir::ExprKind::Local(err_bind), err, span);
+        let err_ret = self.lower_fail(err_local, conv, ret, span);
+        let err_arm = try_arm(
+            tir::PatternKind::Variant {
+                variant: err_variant,
+                fields: vec![tir::Pattern {
+                    kind: tir::PatternKind::Bind(err_bind),
+                    span,
+                }],
+            },
+            vec![err_bind],
+            err_ret,
+            Type::NEVER,
+            span,
+        );
+        self.body.memos.try_matches.insert(span);
+        tir::Expr::new(
+            tir::ExprKind::Match {
+                temp: self.fresh(self.table.resolve(value.ty)),
+                scrutinee: Box::new(value),
+                arms: vec![ok_arm, err_arm],
+                cover: None,
+                cover_header: None,
+            },
+            ok,
+            span,
+        )
+    }
+
+    /// Lowers `value?` on an optional to `match value { Some(v) => v, None => return None }`.
+    fn lower_try_optional(
+        &mut self,
+        value: tir::Expr,
+        payload: Type,
+        ret: Type,
+        span: Span,
+    ) -> tir::Expr {
+        let bind = self.fresh(payload);
+        let some_arm = try_arm(
+            tir::PatternKind::Some(Box::new(tir::Pattern {
+                kind: tir::PatternKind::Bind(bind),
+                span,
+            })),
+            vec![bind],
+            tir::Expr::new(tir::ExprKind::Local(bind), payload, span),
+            payload,
+            span,
+        );
+        let none_ret = tir::Expr::new(
+            tir::ExprKind::Return(Some(Box::new(tir::Expr::new(
+                tir::ExprKind::None,
+                ret,
+                span,
+            )))),
+            Type::NEVER,
+            span,
+        );
+        let none_arm = try_arm(
+            tir::PatternKind::None,
+            Vec::new(),
+            none_ret,
+            Type::NEVER,
+            span,
+        );
+        self.body.memos.try_matches.insert(span);
+        tir::Expr::new(
+            tir::ExprKind::Match {
+                temp: self.fresh(self.table.resolve(value.ty)),
+                scrutinee: Box::new(value),
+                arms: vec![some_arm, none_arm],
+                cover: None,
+                cover_header: None,
+            },
+            payload,
+            span,
+        )
     }
 
     /// Whether `?` on `ty` type-checks in the enclosing function or closure.
@@ -285,7 +471,7 @@ impl Checker<'_> {
                     }
                     let conv = if from.holds_infer() {
                         if self.unify(from, target_err) {
-                            Ok(FailConversion::Same)
+                            Ok(Conversion::Same)
                         } else {
                             expr = self
                                 .close_open(Ok(expr), Expectation::None)
@@ -302,14 +488,7 @@ impl Checker<'_> {
                         self.fail_conversion(from, target_err)
                     };
                     if let Ok(conv) = conv {
-                        Ok(tir::Expr::new(
-                            tir::ExprKind::Fail {
-                                value: Box::new(expr),
-                                conv,
-                            },
-                            Type::NEVER,
-                            span,
-                        ))
+                        Ok(self.lower_fail(expr, conv, ret, span))
                     } else {
                         let is_err = self.conforms(from, self.lang.error, TypeArgs::NONE);
                         let reported = if is_err {
@@ -454,7 +633,7 @@ impl Checker<'_> {
                     let mut err_resolved = self.table.resolve(err);
                     let conv = if err_resolved.holds_infer() {
                         if self.unify(err_resolved, target_err) {
-                            Ok(FailConversion::Same)
+                            Ok(Conversion::Same)
                         } else {
                             expr = self
                                 .close_open(Ok(expr), Expectation::None)
@@ -473,14 +652,7 @@ impl Checker<'_> {
                         self.fail_conversion(err_resolved, target_err)
                     };
                     if let Ok(conv) = conv {
-                        Ok(tir::Expr::new(
-                            tir::ExprKind::Try {
-                                value: Box::new(expr),
-                                conv,
-                            },
-                            ok,
-                            span,
-                        ))
+                        Ok(self.lower_try_result(expr, conv, ok, err_resolved, ret, span))
                     } else {
                         let target_info = self.enclosing_ret_span();
                         let help = self.no_conversion_help(err_resolved, target_err, true, operand);
@@ -538,14 +710,7 @@ impl Checker<'_> {
             (Some(raw_ret), _) => {
                 let ret = self.table.resolve(raw_ret);
                 if matches!(ret.kind(), TypeKind::Optional(_)) {
-                    Ok(tir::Expr::new(
-                        tir::ExprKind::Try {
-                            value: Box::new(expr),
-                            conv: FailConversion::Same,
-                        },
-                        payload,
-                        span,
-                    ))
+                    Ok(self.lower_try_optional(expr, payload, ret, span))
                 } else {
                     let reported = self.error(DiagnosticKind::QuestionOnOptional {
                         found: self.type_name(opt_ty),

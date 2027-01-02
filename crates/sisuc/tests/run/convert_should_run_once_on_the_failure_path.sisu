@@ -38,7 +38,7 @@ fn via_fail(code: i64) -> i64 | TargetError {
 fn main() {
     let live = "done"
     print(via_try(true)) // Ok(42)
-    print(via_try(false)) // Err(FromSource(Bad(7)))
-    print(via_fail(9)) // Err(FromSource(Bad(9)))
+    print(via_try(false)) // Err(FromSource(Bad(code: 7)))
+    print(via_fail(9)) // Err(FromSource(Bad(code: 9)))
     print(live) // done
 }

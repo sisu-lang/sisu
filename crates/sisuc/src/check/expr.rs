@@ -1916,8 +1916,6 @@ fn without_value(e: &tir::Expr, mode: ValueWalk, checker: &Checker<'_>) -> Optio
         | tir::ExprKind::Break { .. }
         | tir::ExprKind::Continue { .. }
         | tir::ExprKind::Return(_)
-        | tir::ExprKind::Fail { .. }
-        | tir::ExprKind::Try { .. }
         | tir::ExprKind::MutCall { .. } => None,
     }
 }
@@ -2090,8 +2088,6 @@ impl Checker<'_> {
                 | tir::ExprKind::Break { .. }
                 | tir::ExprKind::Continue { .. }
                 | tir::ExprKind::Return(_)
-                | tir::ExprKind::Fail { .. }
-                | tir::ExprKind::Try { .. }
                 | tir::ExprKind::MutCall { .. }
                 | tir::ExprKind::Assert { .. } => ArrayBranches::Clean,
             }

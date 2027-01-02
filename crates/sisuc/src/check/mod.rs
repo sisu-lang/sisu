@@ -1479,6 +1479,12 @@ pub(super) struct SpanMemos {
     /// around one does not walk into it when that type takes the target as it is (see
     /// `Checker::settled_join`).
     settled_joins: FxHashSet<Span>,
+    /// The spans of the `Match` nodes lowered from `?`, so move checking demands `OwnPostfix` on
+    /// their scrutinees and keeps their bindings owned.
+    try_matches: FxHashSet<Span>,
+    /// The spans of the `Return(Err(e))` nodes lowered from `fail`, so move checking accepts a
+    /// bare local move-only error operand like `return e`.
+    fail_returns: FxHashSet<Span>,
     /// The method names, by span, of the calls that `call_of_rejected_method` answered. Such a
     /// call has no report, but its member is unknown: a list of type arguments on it is not
     /// reported (`method_call_expr`).
@@ -4101,6 +4107,7 @@ impl Checker<'_> {
         };
         if func.needs_move_check {
             let saved_bounds = std::mem::replace(&mut self.body.types.bounds, state.types.bounds);
+            let saved_memos = std::mem::replace(&mut self.body.memos, state.memos);
             self.check_moves(
                 id,
                 &func,
@@ -4109,6 +4116,7 @@ impl Checker<'_> {
                 self_mode,
                 &state.state.for_iter_sources,
             );
+            self.body.memos = saved_memos;
             self.body.types.bounds = saved_bounds;
         }
         Some(func)

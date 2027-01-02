@@ -2,5 +2,5 @@ Err("closure-fail")
 Err("inner-err")
 Ok(12)
 None
-Some(18)
+18
 outer-live 3

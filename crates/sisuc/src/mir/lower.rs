@@ -2581,8 +2581,6 @@ impl<'a> Lowering<'a> {
             | ExprKind::Struct { .. }
             | ExprKind::Variant { .. }
             | ExprKind::Wrap(_)
-            | ExprKind::Fail { .. }
-            | ExprKind::Try { .. }
             | ExprKind::Convert { .. }
             | ExprKind::Print { .. }
             | ExprKind::Dbg { .. }
@@ -2768,9 +2766,6 @@ impl<'a> Lowering<'a> {
                 }
             }
             ExprKind::Wrap(operand) => Rvalue::Wrap(self.operand(operand)?),
-            ExprKind::Fail { .. } | ExprKind::Try { .. } => {
-                unreachable!("`fail` and `?` should be lowered before MIR")
-            }
             ExprKind::Convert { operand, wrapping } => Rvalue::Convert {
                 operand: self.operand(operand)?,
                 wrapping: *wrapping,
@@ -4684,8 +4679,6 @@ fn reset_expr_let_scopes(locals: &mut [Local], expr: &Expr, scope: BlockId) {
         | ExprKind::Variant { .. }
         | ExprKind::Wrap(_)
         | ExprKind::ToAny(_)
-        | ExprKind::Fail { .. }
-        | ExprKind::Try { .. }
         | ExprKind::Convert { .. }
         | ExprKind::Print { .. }
         | ExprKind::Dbg { .. }
@@ -4751,8 +4744,6 @@ fn leaves_locals(expr: &Expr) -> bool {
         | ExprKind::Variant { .. }
         | ExprKind::Wrap(_)
         | ExprKind::ToAny(_)
-        | ExprKind::Fail { .. }
-        | ExprKind::Try { .. }
         | ExprKind::Print { .. }
         | ExprKind::Dbg { .. }
         | ExprKind::Panic(_)
@@ -4997,8 +4988,6 @@ fn expr_mentions(e: &Expr, found: &mut Mentions) {
         | ExprKind::FromChars(operand)
         | ExprKind::Wrap(operand)
         | ExprKind::ToAny(operand)
-        | ExprKind::Fail { value: operand, .. }
-        | ExprKind::Try { value: operand, .. }
         | ExprKind::Convert { operand, .. }
         | ExprKind::Print { operand, .. }
         | ExprKind::Dbg { operand, .. }

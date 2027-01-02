@@ -5397,8 +5397,6 @@ impl Checker<'_> {
             | tir::ExprKind::Math { .. }
             | tir::ExprKind::Unary { .. }
             | tir::ExprKind::Move { .. }
-            | tir::ExprKind::Fail { .. }
-            | tir::ExprKind::Try { .. }
             | tir::ExprKind::Pop { .. }
             | tir::ExprKind::Binary { .. }
             | tir::ExprKind::Interpolate { .. }
@@ -6571,8 +6569,6 @@ impl Checker<'_> {
             | tir::ExprKind::Math { .. }
             | tir::ExprKind::Unary { .. }
             | tir::ExprKind::Move { .. }
-            | tir::ExprKind::Fail { .. }
-            | tir::ExprKind::Try { .. }
             | tir::ExprKind::Pop { .. }
             | tir::ExprKind::Binary { .. }
             | tir::ExprKind::Interpolate { .. }

@@ -119,9 +119,7 @@ impl Walk {
             | ExprKind::Words(operand)
             | ExprKind::FromChars(operand)
             | ExprKind::Unary { operand, .. }
-            | ExprKind::Move { operand }
-            | ExprKind::Fail { value: operand, .. }
-            | ExprKind::Try { value: operand, .. } => self.walk(operand, open, calls),
+            | ExprKind::Move { operand } => self.walk(operand, open, calls),
             ExprKind::Pop { place, .. } => self.place(place, open, calls),
             ExprKind::Assert { kind, message, .. } => {
                 let cond = match kind {

@@ -4070,8 +4070,6 @@ impl Checker<'_> {
             | tir::ExprKind::FromChars(_)
             | tir::ExprKind::Math { .. }
             | tir::ExprKind::Move { .. }
-            | tir::ExprKind::Fail { .. }
-            | tir::ExprKind::Try { .. }
             | tir::ExprKind::Interpolate { .. }
             | tir::ExprKind::Concat { .. }
             | tir::ExprKind::Compare { .. }

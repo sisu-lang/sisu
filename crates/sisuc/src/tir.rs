@@ -1113,20 +1113,6 @@ pub(crate) enum DynArgMode {
     Mut,
 }
 
-/// How a failure converts from its operand's error type to the enclosing function's error type.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum FailConversion {
-    Same,
-    Convert(ConformanceRef),
-}
-
-/// Reference to a `Convert<to>` conformance used by a temporary `Fail` or `Try` node.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) struct ConformanceRef {
-    pub(crate) interface: InterfaceId,
-    pub(crate) to: Type,
-}
-
 #[derive(Clone, Debug)]
 pub(crate) enum ExprKind {
     Int(i128),
@@ -1304,16 +1290,6 @@ pub(crate) enum ExprKind {
     /// `move operand`.
     Move {
         operand: Box<Expr>,
-    },
-    /// Temporary node for `fail value` (replaced by lowering in Task 12).
-    Fail {
-        value: Box<Expr>,
-        conv: FailConversion,
-    },
-    /// Temporary node for `value?` (replaced by lowering in Task 12).
-    Try {
-        value: Box<Expr>,
-        conv: FailConversion,
     },
     Binary {
         op: BinaryOp,
@@ -1846,11 +1822,7 @@ impl ExprKind {
             | ExprKind::Local(_)
             | ExprKind::FuncRef { .. }
             | ExprKind::Closure { .. } => false,
-            ExprKind::Break { .. }
-            | ExprKind::Continue { .. }
-            | ExprKind::Return(_)
-            | ExprKind::Fail { .. }
-            | ExprKind::Try { .. } => true,
+            ExprKind::Break { .. } | ExprKind::Continue { .. } | ExprKind::Return(_) => true,
             ExprKind::CallValue { callee, args, .. } => {
                 callee.exits() || args.iter().any(Expr::exits)
             }
@@ -2009,9 +1981,7 @@ impl ExprKind {
             | ExprKind::Print { operand, .. }
             | ExprKind::Dbg { operand, .. }
             | ExprKind::Panic(operand)
-            | ExprKind::Unary { operand, .. }
-            | ExprKind::Fail { value: operand, .. }
-            | ExprKind::Try { value: operand, .. } => operand.has_move,
+            | ExprKind::Unary { operand, .. } => operand.has_move,
             ExprKind::Assert { kind, message, .. } => {
                 let cond = match kind {
                     AssertKind::Bool(cond) => cond.has_move,
@@ -2187,8 +2157,6 @@ impl Expr {
             | ExprKind::Panic(operand)
             | ExprKind::Unary { operand, .. }
             | ExprKind::Move { operand }
-            | ExprKind::Fail { value: operand, .. }
-            | ExprKind::Try { value: operand, .. }
             | ExprKind::Break {
                 value: Some(operand),
                 ..
@@ -2515,8 +2483,6 @@ impl Expr {
             | ExprKind::Math { .. }
             | ExprKind::Unary { .. }
             | ExprKind::Move { .. }
-            | ExprKind::Fail { .. }
-            | ExprKind::Try { .. }
             | ExprKind::Pop { .. }
             | ExprKind::Binary { .. }
             | ExprKind::Interpolate { .. }
@@ -2784,7 +2750,6 @@ impl Expr {
                 back.visit_nodes(f);
             }
             ExprKind::Pop { place, .. } => place.visit_nodes(f),
-            ExprKind::Fail { value, .. } | ExprKind::Try { value, .. } => value.visit_nodes(f),
         }
     }
 }
@@ -3171,8 +3136,6 @@ impl Printer<'_> {
             ExprKind::Print { stream, operand } => self.unary(f, stream.name(), operand),
             ExprKind::Dbg { text, operand, .. } => self.unary(f, &format!("dbg {text:?}"), operand),
             ExprKind::Panic(message) => self.unary(f, "panic", message),
-            ExprKind::Fail { value, .. } => self.unary(f, "fail", value),
-            ExprKind::Try { value, .. } => self.unary(f, "try", value),
             ExprKind::Assert {
                 text,
                 kind,
@@ -5349,7 +5312,7 @@ mod tests {
         reason = "exhaustive table covering every ExprKind variant"
     )]
     fn all_expr_kind_samples() -> Vec<(&'static str, ExprKind, usize)> {
-        const VARIANT_COUNT: usize = 58;
+        const VARIANT_COUNT: usize = 56;
         fn classify(kind: &ExprKind) -> usize {
             match kind {
                 ExprKind::Int(_) => 0,
@@ -5408,8 +5371,6 @@ mod tests {
                 ExprKind::MutCall { .. } => 53,
                 ExprKind::ByteStr(_) => 54,
                 ExprKind::Closure { .. } => 55,
-                ExprKind::Fail { .. } => 56,
-                ExprKind::Try { .. } => 57,
             }
         }
 
@@ -5583,22 +5544,6 @@ mod tests {
                     captures: Vec::new(),
                 },
                 0,
-            ),
-            (
-                "Fail",
-                ExprKind::Fail {
-                    value: n(1),
-                    conv: FailConversion::Same,
-                },
-                1,
-            ),
-            (
-                "Try",
-                ExprKind::Try {
-                    value: n(1),
-                    conv: FailConversion::Same,
-                },
-                1,
             ),
             (
                 "Convert",
@@ -5915,11 +5860,7 @@ mod tests {
         for (name, kind, children) in all_expr_kind_samples() {
             let is_jump = matches!(
                 kind,
-                ExprKind::Break { .. }
-                    | ExprKind::Continue { .. }
-                    | ExprKind::Return(_)
-                    | ExprKind::Fail { .. }
-                    | ExprKind::Try { .. }
+                ExprKind::Break { .. } | ExprKind::Continue { .. } | ExprKind::Return(_)
             );
             let base = expr(kind, Type::I64);
             assert_eq!(base.exits(), is_jump, "{name} baseline");

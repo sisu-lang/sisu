@@ -56,7 +56,7 @@ fn main() {
         let v = maybe_opt(true)?
         v + local.len()
     })
-    print(o_some) // Some(18)
+    print(o_some) // 18
 
     print("{outer} {items.len()}") // outer-live 3
 }
