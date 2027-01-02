@@ -992,3 +992,132 @@ fn take_mut_i64(mut x: i64) {
     let (_, ds) = checked(&ok_src);
     assert!(ds.is_empty(), "row 8: {ds:?}");
 }
+
+#[test]
+fn non_struct_result_field_write_and_mut_arg_should_report_without_panicking() {
+    // GIVEN results whose success type is not a struct (`i64`, `i64?`, and enum `E`)
+    with_prelude();
+    let header = "\
+enum E {
+    A
+}
+fn take_mut_i64(mut x: i64) {
+    x += 1
+}
+";
+    // WHEN writing or passing `mut` through `r?.x`
+    // THEN the checker reports the field error without panicking or offering fixes
+    let rows = [
+        (
+            "int field write",
+            "fn f(r: i64 | string) -> unit | string {\n    r?.x = 1\n}\n",
+            Code::NoMember,
+            "x",
+        ),
+        (
+            "int field mut arg",
+            "fn f(r: i64 | string) -> unit | string {\n    take_mut_i64(mut r?.x)\n}\n",
+            Code::NoMember,
+            "x",
+        ),
+        (
+            "optional int field write",
+            "fn f(r: i64? | string) -> unit | string {\n    r?.x = 1\n}\n",
+            Code::NoMember,
+            "x",
+        ),
+        (
+            "enum field write",
+            "fn f(r: E | string) -> unit | string {\n    r?.x = 1\n}\n",
+            Code::EnumField,
+            "x",
+        ),
+    ];
+    for (name, body, code, under) in rows {
+        let src = format!("{header}{body}fn main() {{}}\n");
+        let (_, ds) = crate::front_end::checked(&src);
+        assert_eq!(ds.len(), 1, "{name}: {ds:?}");
+        assert_eq!(ds[0].code(), code, "{name}: {ds:?}");
+        assert_eq!(
+            &src[ds[0].span().range()],
+            under,
+            "{name}: {:?}",
+            ds[0].span()
+        );
+        assert!(ds[0].fixes().is_empty(), "{name}: {:?}", ds[0].fixes());
+    }
+}
+
+#[test]
+fn result_question_pop_should_report_temporary_value() {
+    // GIVEN an array result `r: [i64] | string` and an optional array `o: [i64]?`
+    with_prelude();
+    let rows = [
+        (
+            "result array pop",
+            "fn f(r: [i64] | string) -> i64? | string {\n    r?.pop()\n}\nfn main() {}\n",
+            Code::AssignToExpression,
+            "r?",
+        ),
+        (
+            "optional array pop",
+            "fn f(o: [i64]?) -> i64? {\n    o?.pop()\n}\nfn main() {}\n",
+            Code::MayBeNone,
+            "o",
+        ),
+    ];
+    // WHEN calling `pop()` through `?.`
+    // THEN the result reports E0021 on `r?` while the optional keeps E0062 on `o`
+    for (name, src, code, under) in rows {
+        let (_, ds) = crate::front_end::checked(src);
+        assert_eq!(ds.len(), 1, "{name}: {ds:?}");
+        assert_eq!(ds[0].code(), code, "{name}: {ds:?}");
+        assert_eq!(
+            &src[ds[0].span().range()],
+            under,
+            "{name}: {:?}",
+            ds[0].span()
+        );
+        assert!(ds[0].fixes().is_empty(), "{name}: {:?}", ds[0].fixes());
+    }
+}
+
+#[test]
+fn optional_payload_result_writes_should_offer_no_noop_fix() {
+    // GIVEN results whose success type is an optional struct, array, or `mut self` struct
+    with_prelude();
+    let header = "\
+struct S {
+    x: i64
+}
+struct M {
+    x: i64
+    fn m(mut self) {
+        self.x += 1
+    }
+}
+";
+    // WHEN writing a field, calling `push`, or calling a `mut self` method through `r?.`
+    // THEN E0062 offers no fix instead of a no-op `?.` edit
+    let rows = [
+        (
+            "optional struct field write",
+            "fn f(r: S? | string) -> unit | string {\n    r?.x = 1\n}\n",
+        ),
+        (
+            "optional array push",
+            "fn f(r: [i64]? | string) -> unit | string {\n    r?.push(1)\n}\n",
+        ),
+        (
+            "optional struct mut self method",
+            "fn f(r: M? | string) -> unit | string {\n    r?.m()\n}\n",
+        ),
+    ];
+    for (name, body) in rows {
+        let src = format!("{header}{body}fn main() {{}}\n");
+        let (_, ds) = crate::front_end::checked(&src);
+        assert_eq!(ds.len(), 1, "{name}: {ds:?}");
+        assert_eq!(ds[0].code(), Code::MayBeNone, "{name}: {ds:?}");
+        assert!(ds[0].fixes().is_empty(), "{name}: {:?}", ds[0].fixes());
+    }
+}
