@@ -98,6 +98,8 @@ O2_SHAPES = (
     "from_le_bytes chain",
     "filter count chain",
     "side-by-side sum",
+    "is chain",
+    "let chain",
     "result fallbacks",
 )
 # The shapes whose programs are errors, so that nothing after `check` runs for them. The value
@@ -1381,6 +1383,60 @@ def asserts(k: int) -> str:
     )
 
 
+def is_chain(k: int) -> str:
+    """Return a program with `k + 1` side-by-side `is` pattern checks in one function."""
+    # Distinct bounds with `@noinline` `pick` keep `-O2` from folding the pattern tests.
+    # Size 0 keeps one check so `n` and `hits` stay used without warnings.
+    steps = "".join(
+        f"    if pick(n + 1{tag(i)}) is Plus | Minus | Num(1..=1{tag(i)}) {{\n"
+        "        hits += 1\n"
+        "    }\n"
+        for i in range(k + 1)
+    )
+    return (
+        "enum Tok {\n    Plus\n    Minus\n    Num(i64)\n}\n\n"
+        "@noinline\n"
+        "fn pick(n: i64) -> Tok {\n"
+        "    if n % 3 == 0 { .Plus } else if n % 3 == 1 { .Minus } else { .Num(n) }\n"
+        "}\n\n"
+        "fn main(args: [string]) {\n"
+        "    let n = args.len()\n"
+        "    let mut hits = 0\n"
+        f"{steps}"
+        '    print("{hits}")\n'
+        "}\n"
+    )
+
+
+def let_chain(k: int) -> str:
+    """Return a program with `k + 1` multi-clause `if let ... && ...` chains in one function."""
+    # `@noinline` helpers keep `-O2` from folding clauses across chains.
+    # Size 0 keeps one chain so `n`, `hits`, and both helpers stay used without warnings.
+    steps = "".join(
+        f"    if let a = maybe(n + 1{tag(i)}) && a >= 0 && let Val(b) = wrap(a) {{\n"
+        "        hits += b\n"
+        "    }\n"
+        for i in range(k + 1)
+    )
+    return (
+        "enum Boxed {\n    Val(i64)\n    Empty\n}\n\n"
+        "@noinline\n"
+        "fn maybe(n: i64) -> i64? {\n"
+        "    if n % 2 == 0 { n } else { None }\n"
+        "}\n\n"
+        "@noinline\n"
+        "fn wrap(n: i64) -> Boxed {\n"
+        "    if n % 3 == 0 { .Empty } else { .Val(n) }\n"
+        "}\n\n"
+        "fn main(args: [string]) {\n"
+        "    let n = args.len()\n"
+        "    let mut hits = 0\n"
+        f"{steps}"
+        '    print("{hits}")\n'
+        "}\n"
+    )
+
+
 # The name of a shape, its `n` and the program at a size. The sizes are 0, n, 2n, 4n and 8n.
 SHAPES = {
     "functions": (250, functions),
@@ -1473,6 +1529,8 @@ SHAPES = {
     "side-by-side sum": (100, side_by_side_sum),
     "result fallbacks": (100, result_fallbacks),
     "asserts": (250, asserts),
+    "is chain": (100, is_chain),
+    "let chain": (100, let_chain),
 }
 
 

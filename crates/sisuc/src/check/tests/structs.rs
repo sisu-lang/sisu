@@ -1599,8 +1599,8 @@ fn a_call_of_a_field_should_offer_to_read_it() {
 
 /// GIVEN programs using `class`, `is`, `weak`, and `AnyObject`
 /// WHEN they are checked
-/// THEN `class` is E0083 naming `struct`, `is` and `weak` are plain identifiers, and `AnyObject` is
-/// E0030
+/// THEN `class` is E0083 naming `struct`, `is` is a keyword, `weak` is a plain identifier, and
+/// `AnyObject` is E0030
 #[test]
 fn deleted_class_words_and_any_object_should_match_post_class_rules() {
     let class_src = "class C {}\nfn main() {}";
@@ -1610,7 +1610,9 @@ fn deleted_class_words_and_any_object_should_match_post_class_rules() {
         (ds[0].code(), at(class_src, ds[0].span())),
         (ReservedWord, (1, 1))
     );
-    clean("fn main() {\n    let is = 1\n    print(is)\n}");
+    let is_src = "fn main() {\n    let is = 1\n    print(is)\n}";
+    let (_, is_ds) = crate::front_end::front_end(is_src);
+    assert!(!is_ds.is_empty(), "expected `let is = 1` to fail");
     clean("fn main() {\n    let weak = 1\n    print(weak)\n}");
     let any_src = "fn f<T: AnyObject>(x: T) {}\nfn main() {}";
     drop(only_error("AnyObject", any_src, Code::UnknownType, (1, 9)));

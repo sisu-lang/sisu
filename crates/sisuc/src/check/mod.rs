@@ -1522,10 +1522,10 @@ pub(super) struct SpanMemos {
     /// is at `mk2()`. In `g(py(true, none()))` at `Two<i64?, i64>`, with `py<X, Y>(y: Y, x: X) ->
     /// Two<X, Y>`, it is at `true` (see `Checker::blamed_part`).
     lone_args: FxHashMap<Span, LoneArgs>,
-    /// What `expr_is_closure_member` answered for each expression, by its span.
-    closure_members: FxHashMap<Span, bool>,
-    /// Candidate function type peeked from each held-back join expression, by its span.
-    closure_join_fns: FxHashMap<Span, Option<Type>>,
+    /// What `contextual_need` answered for each expression, by its span.
+    contextual_needs: FxHashMap<Span, Option<closure::ContextualNeed>>,
+    /// Sibling guide types peeked from each held-back join expression, by its span.
+    sibling_guides: FxHashMap<Span, closure::SiblingGuides>,
 }
 
 /// State that lives for one function, method or constant body.
@@ -4382,9 +4382,7 @@ impl Checker<'_> {
                 .zip(source.filter(|e| {
                     !matches!(
                         e.kind,
-                        ast::ExprKind::If { .. }
-                            | ast::ExprKind::IfLet { .. }
-                            | ast::ExprKind::Match { .. }
+                        ast::ExprKind::If { .. } | ast::ExprKind::Match { .. }
                     )
                 }))
                 .and_then(|(to, e)| {
@@ -4475,9 +4473,6 @@ fn without_else(e: &ast::Expr) -> bool {
     matches!(
         e.kind,
         ast::ExprKind::If {
-            else_block: None,
-            ..
-        } | ast::ExprKind::IfLet {
             else_block: None,
             ..
         }

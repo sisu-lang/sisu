@@ -1319,7 +1319,7 @@ pub(crate) enum ExprKind {
         rhs: Box<Expr>,
     },
     If {
-        cond: Box<Expr>,
+        clauses: Vec<CondClause>,
         then_block: Block,
         else_block: Option<Box<Block>>,
         cover: Option<Box<BranchCover>>,
@@ -1341,6 +1341,11 @@ pub(crate) enum ExprKind {
         arms: Vec<Arm>,
         cover: Option<Box<BranchCover>>,
         cover_header: Option<Span>,
+    },
+    /// `scrutinee is pattern`, yielding a `bool` without moving or binding.
+    Is {
+        scrutinee: Box<Expr>,
+        pattern: Box<Pattern>,
     },
     /// `loop { body }`. `crossed` says that a `break` inside a nested loop ends this one: only
     /// then does a walk for its `break` values enter the nested loops. `stashed` says that a
@@ -1384,6 +1389,99 @@ pub(crate) enum ExprKind {
         /// Set for a `?.` `mut self` call on an optional receiver place.
         safe: Option<Box<SafeReceiver>>,
     },
+}
+
+/// One clause of a `tir::ExprKind::If` condition chain.
+#[derive(Debug, Clone)]
+pub(crate) enum CondClause {
+    Cond {
+        expr: Expr,
+        /// Short-circuit probe on this clause's false edge in a multi-clause chain.
+        cover: Option<Box<BranchCover>>,
+    },
+    LetSome {
+        bind: LocalId,
+        scrutinee: Expr,
+        cover: Option<Box<BranchCover>>,
+    },
+    LetPattern {
+        pattern: Pattern,
+        bindings: Vec<LocalId>,
+        scrutinee: Expr,
+        irrefutable: bool,
+        cover: Option<Box<BranchCover>>,
+    },
+}
+
+impl CondClause {
+    /// Returns the boolean or scrutinee expression evaluated by this clause.
+    pub(crate) fn expr(&self) -> &Expr {
+        match self {
+            CondClause::Cond { expr, .. }
+            | CondClause::LetSome {
+                scrutinee: expr, ..
+            }
+            | CondClause::LetPattern {
+                scrutinee: expr, ..
+            } => expr,
+        }
+    }
+
+    /// Returns a mutable reference to the expression evaluated by this clause.
+    pub(crate) fn expr_mut(&mut self) -> &mut Expr {
+        match self {
+            CondClause::Cond { expr, .. }
+            | CondClause::LetSome {
+                scrutinee: expr, ..
+            }
+            | CondClause::LetPattern {
+                scrutinee: expr, ..
+            } => expr,
+        }
+    }
+
+    /// Returns the locals bound by this clause.
+    pub(crate) fn bindings(&self) -> &[LocalId] {
+        match self {
+            CondClause::Cond { .. } => &[],
+            CondClause::LetSome { bind, .. } => std::slice::from_ref(bind),
+            CondClause::LetPattern { bindings, .. } => bindings,
+        }
+    }
+
+    /// Returns whether this clause is a `let` clause.
+    pub(crate) fn is_let(&self) -> bool {
+        !matches!(self, CondClause::Cond { .. })
+    }
+
+    /// Returns whether this clause is an irrefutable `LetPattern`.
+    pub(crate) fn is_irrefutable(&self) -> bool {
+        matches!(
+            self,
+            CondClause::LetPattern {
+                irrefutable: true,
+                ..
+            }
+        )
+    }
+
+    /// Returns this clause's coverage probe, if any.
+    pub(crate) fn cover(&self) -> Option<&BranchCover> {
+        match self {
+            CondClause::Cond { cover, .. }
+            | CondClause::LetSome { cover, .. }
+            | CondClause::LetPattern { cover, .. } => cover.as_deref(),
+        }
+    }
+
+    /// Returns a mutable reference to this clause's coverage probe slot.
+    pub(crate) fn cover_mut(&mut self) -> &mut Option<Box<BranchCover>> {
+        match self {
+            CondClause::Cond { cover, .. }
+            | CondClause::LetSome { cover, .. }
+            | CondClause::LetPattern { cover, .. } => cover,
+        }
+    }
 }
 
 /// Where an `ExprKind::IfSome` came from, so `check::moves` can apply the right rule.
@@ -1874,12 +1972,12 @@ impl ExprKind {
                 index: rhs,
             } => lhs.exits() || rhs.exits(),
             ExprKind::If {
-                cond,
+                clauses,
                 then_block,
                 else_block,
                 ..
             } => {
-                cond.exits()
+                clauses.iter().any(|c| c.expr().exits())
                     || then_block.exits()
                     || else_block.as_deref().is_some_and(Block::exits)
             }
@@ -1901,6 +1999,7 @@ impl ExprKind {
                         .iter()
                         .any(|arm| arm.guard.as_ref().is_some_and(Expr::exits) || arm.body.exits())
             }
+            ExprKind::Is { scrutinee, .. } => scrutinee.exits(),
             ExprKind::Slice {
                 base, start, end, ..
             } => base.exits() || start.iter().chain(end).any(|bound| bound.exits()),
@@ -2002,12 +2101,12 @@ impl ExprKind {
                 index: rhs,
             } => lhs.has_move || rhs.has_move,
             ExprKind::If {
-                cond,
+                clauses,
                 then_block,
                 else_block,
                 ..
             } => {
-                cond.has_move
+                clauses.iter().any(|c| c.expr().has_move)
                     || block_has_move_flag(then_block)
                     || else_block.as_deref().is_some_and(block_has_move_flag)
             }
@@ -2030,6 +2129,7 @@ impl ExprKind {
                             || block_has_move_flag(&arm.body)
                     })
             }
+            ExprKind::Is { scrutinee, .. } => scrutinee.has_move,
             ExprKind::Slice {
                 base, start, end, ..
             } => base.has_move || start.iter().chain(end).any(|bound| bound.has_move),
@@ -2190,12 +2290,20 @@ impl Expr {
                 mode.visit_expr(rhs);
             }
             ExprKind::If {
-                cond: scrutinee,
+                clauses,
                 then_block,
                 else_block,
                 ..
+            } => {
+                for clause in clauses {
+                    mode.visit_expr(clause.expr_mut());
+                }
+                mode.visit_block(then_block);
+                if let Some(block) = else_block {
+                    mode.visit_block(block);
+                }
             }
-            | ExprKind::IfSome {
+            ExprKind::IfSome {
                 scrutinee,
                 then_block,
                 else_block,
@@ -2218,6 +2326,7 @@ impl Expr {
                     mode.visit_block(&mut arm.body);
                 }
             }
+            ExprKind::Is { scrutinee, .. } => mode.visit_expr(scrutinee),
             ExprKind::Slice {
                 base, start, end, ..
             } => {
@@ -2449,7 +2558,8 @@ impl Expr {
                 }
                 back.each_block_type_mut(f);
             }
-            ExprKind::Int(_)
+            ExprKind::Is { .. }
+            | ExprKind::Int(_)
             | ExprKind::Float(_)
             | ExprKind::Bool(_)
             | ExprKind::Char(_)
@@ -2689,12 +2799,20 @@ impl Expr {
                 b.visit_nodes(f);
             }
             K::If {
-                cond: first,
+                clauses,
                 then_block,
                 else_block,
                 ..
+            } => {
+                for clause in clauses {
+                    clause.expr().visit_nodes(f);
+                }
+                then_block.visit_nodes(f);
+                if let Some(b) = else_block {
+                    b.visit_nodes(f);
+                }
             }
-            | K::IfSome {
+            K::IfSome {
                 scrutinee: first,
                 then_block,
                 else_block,
@@ -2715,6 +2833,10 @@ impl Expr {
                     arm.guard.iter().for_each(|g| g.visit_nodes(f));
                     arm.body.visit_nodes(f);
                 }
+            }
+            K::Is { scrutinee, pattern } => {
+                scrutinee.visit_nodes(f);
+                pattern.visit_nodes(f);
             }
             K::Slice {
                 base, start, end, ..
@@ -3229,13 +3351,42 @@ impl Printer<'_> {
                 self.binary(f, if *negated { "!=" } else { "==" }, lhs, rhs)
             }
             ExprKind::If {
-                cond,
+                clauses,
                 then_block,
                 else_block,
                 ..
             } => {
                 f.write_str("(if ")?;
-                self.expr(f, cond)?;
+                if let [CondClause::Cond { expr, .. }] = clauses.as_slice() {
+                    self.expr(f, expr)?;
+                } else {
+                    f.write_str("(&&")?;
+                    for clause in clauses {
+                        f.write_str(" ")?;
+                        match clause {
+                            CondClause::Cond { expr, .. } => self.expr(f, expr)?,
+                            CondClause::LetSome {
+                                bind, scrutinee, ..
+                            } => {
+                                f.write_str("(let-some ")?;
+                                self.local(f, *bind)?;
+                                f.write_str(" ")?;
+                                self.expr(f, scrutinee)?;
+                                f.write_str(")")?;
+                            }
+                            CondClause::LetPattern {
+                                pattern, scrutinee, ..
+                            } => {
+                                f.write_str("(let ")?;
+                                self.pattern(f, pattern, scrutinee.ty)?;
+                                f.write_str(" ")?;
+                                self.expr(f, scrutinee)?;
+                                f.write_str(")")?;
+                            }
+                        }
+                    }
+                    f.write_str(")")?;
+                }
                 self.branches(f, then_block, else_block.as_deref())
             }
             ExprKind::IfSome {
@@ -3267,6 +3418,13 @@ impl Printer<'_> {
                     self.block(f, &arm.body)?;
                     f.write_str(")")?;
                 }
+                f.write_str(")")
+            }
+            ExprKind::Is { scrutinee, pattern } => {
+                f.write_str("(is ")?;
+                self.expr(f, scrutinee)?;
+                f.write_str(" ")?;
+                self.pattern(f, pattern, scrutinee.ty)?;
                 f.write_str(")")
             }
             ExprKind::Loop { body, .. } => {
@@ -3781,7 +3939,10 @@ mod tests {
         let print = print_of(chain);
         let if_stmt = expr(
             ExprKind::If {
-                cond: Box::new(x_ne_2),
+                clauses: vec![CondClause::Cond {
+                    expr: x_ne_2,
+                    cover: None,
+                }],
                 then_block: block(vec![Stmt::Expr(print)]),
                 else_block: None,
                 cover: None,
@@ -3797,7 +3958,10 @@ mod tests {
         );
         let inner_if = expr(
             ExprKind::If {
-                cond: Box::new(expr(ExprKind::Bool(true), Type::BOOL)),
+                clauses: vec![CondClause::Cond {
+                    expr: expr(ExprKind::Bool(true), Type::BOOL),
+                    cover: None,
+                }],
                 then_block: block(vec![Stmt::Expr(brk)]),
                 else_block: Some(Box::new(block(vec![]))),
                 cover: None,
@@ -5371,6 +5535,7 @@ mod tests {
                 ExprKind::MutCall { .. } => 53,
                 ExprKind::ByteStr(_) => 54,
                 ExprKind::Closure { .. } => 55,
+                ExprKind::Is { .. } => 56,
             }
         }
 
@@ -5713,7 +5878,10 @@ mod tests {
             (
                 "If",
                 ExprKind::If {
-                    cond: n(1),
+                    clauses: vec![CondClause::Cond {
+                        expr: *n(1),
+                        cover: None,
+                    }],
                     then_block: valued(2),
                     else_block: Some(Box::new(valued(3))),
                     cover: None,

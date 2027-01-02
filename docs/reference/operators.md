@@ -36,7 +36,7 @@ This table lists the operators from the highest precedence to the lowest:
 | `&`, `\|`, `^`, `<<`, `>>` | Bitwise | From left to right ([Parentheses](#parentheses)) |
 | `??` | Default value | From right to left |
 | `<`, `<=`, `>`, `>=` | Comparison | A chain |
-| `==`, `!=` | Equality | Does not chain |
+| `==`, `!=`, `is` | Equality and pattern test | Does not chain |
 | `&&` | And | From left to right |
 | `\|\|` | Or | From left to right |
 
@@ -435,6 +435,48 @@ fn main() {
     let a = 1
     let b = 1
     print(a == b == true)        // error[E0024]
+}
+```
+
+## Pattern test (`is`)
+
+`value is pattern` returns `true` when `value` matches `pattern`, and `false` otherwise. It tests a value without binding names ([Patterns](enums.md#patterns)).
+
+```sisu
+enum Tok {
+    Plus
+    Minus
+    Num(i64)
+}
+
+fn main() {
+    let c = 'M'
+    let t = Tok.Plus
+    let other = [Tok.Minus, Tok.Num(3)]
+    let o: i64? = Some(5)
+    print(c is 'a'..='z' | 'A'..='Z')   // true
+    print(t is Plus | Minus)            // true
+    print(other[1] is Num(3))           // true
+    print(o is 5)                       // true
+    print(!(o is None))                 // true
+}
+```
+
+**Rules**
+
+- `is` takes any matchable value: an enum, an optional, an integer, a `bool`, a `char` or a `string`. [E0124](../diagnostics/E0124.md)
+- A pattern in `is` cannot bind a name. Use `_` to ignore a value, or `if let` to bind it. [E0210](../diagnostics/E0210.md)
+- A pattern that always matches is an error. [E0131](../diagnostics/E0131.md)
+- `is` follows the optional peeling rule of `match`: `None` and `Some(p)` test the optional, while a literal, range or variant tests the value inside.
+- On a place (including a `NoCopy` value), `is` borrows and tests in place without moving.
+- `is` sits at equality precedence and does not chain with `<`, `<=`, `>`, `>=`, `==`, `!=` or another `is`. Add parentheses. [E0024](../diagnostics/E0024.md)
+- `!` binds tighter than `is`. Write `!(x is pattern)` to negate a pattern test. [E0032](../diagnostics/E0032.md)
+- `is` takes no `if` guard.
+
+```sisu
+fn main() {
+    let o: i64? = Some(1)
+    print(o is Some(v))          // error[E0210]
 }
 ```
 

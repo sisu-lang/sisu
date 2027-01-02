@@ -188,12 +188,38 @@ impl Walk {
                 flow
             }
             ExprKind::If {
-                cond: scrutinee,
+                clauses,
                 then_block,
                 else_block,
                 ..
+            } => {
+                let mut clause_flows = Vec::with_capacity(clauses.len());
+                let mut clause_open = open;
+                let mut else_open = None;
+                for clause in clauses {
+                    let next = self.walk(clause.expr(), clause_open, calls);
+                    clause_open = clause_open && !next.recurses;
+                    let irrefutable = clause.is_irrefutable();
+                    if !irrefutable && else_open.is_none() {
+                        else_open = Some(clause_open);
+                    }
+                    clause_flows.push((next, irrefutable));
+                }
+                let then = self.block(then_block, clause_open, calls);
+                let other = else_block.as_ref().map_or(Flow::PASS, |block| {
+                    self.block(block, else_open.unwrap_or(clause_open), calls)
+                });
+                let mut tail = then;
+                for (flow, irrefutable) in clause_flows.into_iter().rev() {
+                    tail = if irrefutable {
+                        flow.then(tail)
+                    } else {
+                        flow.then(tail.or(other))
+                    };
+                }
+                tail
             }
-            | ExprKind::IfSome {
+            ExprKind::IfSome {
                 scrutinee,
                 then_block,
                 else_block,
@@ -207,6 +233,7 @@ impl Walk {
                     .map_or(Flow::PASS, |block| self.block(block, open, calls));
                 first.then(then.or(other))
             }
+            ExprKind::Is { scrutinee, .. } => self.walk(scrutinee, open, calls),
             ExprKind::Match {
                 scrutinee, arms, ..
             } => {

@@ -1,0 +1,14 @@
+error[E0032]: expected `bool`, found `i64?`
+ --> E0032-negated-is.sisu:6:14
+  |
+6 |     let _ = !o is None
+  |              ^ `!` takes a `bool`
+  |
+  = help: `!` binds tighter than `is`; wrap the `is` expression in parentheses
+help: wrap the `is` expression in parentheses
+  |
+6 |     let _ = !(o is None)
+  |              +         +
+
+sisu: 1 error
+sisu: for more on a code, run `sisu explain <code>`: E0032

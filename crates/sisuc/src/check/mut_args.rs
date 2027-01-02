@@ -1715,7 +1715,10 @@ impl Checker<'_> {
                         ty: Type::UNIT,
                     };
                     let guarded = ExprKind::If {
-                        cond: Box::new(cond),
+                        clauses: vec![tir::CondClause::Cond {
+                            expr: cond,
+                            cover: None,
+                        }],
                         then_block,
                         else_block: None,
                         cover: None,

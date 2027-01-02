@@ -261,6 +261,9 @@ codes! {
     OneErrorType = "E0207",
     CatchAllSpelling = "E0208",
     UnusedResult = "E0209",
+    BindingInIs = "E0210",
+    LetChainOr = "E0211",
+    DotVariantNeedsEnum = "E0212",
     NanComparison = "W0005",
     UnreachableArm = "W0006",
     RedundantSemicolon = "W0007",
@@ -755,6 +758,17 @@ pub(crate) enum DiagnosticKind {
         call: Option<String>,
         pass_up: bool,
     },
+    /// A binding name inside an `is` pattern expression (`E0210`).
+    BindingInIs {
+        name: String,
+        at: Span,
+        suggestion: Option<Suggestion>,
+    },
+    /// An unparenthesized `||` mixed with `let` in an `if` or `while` condition (`E0211`).
+    LetChainOr { at: Span },
+    /// A `.Variant` expression that cannot resolve an enum type, expects a non-enum, or writes
+    /// type arguments (`E0212`).
+    DotVariantNeedsEnum { form: DotVariantForm, at: Span },
     /// An attribute at `at` written in another way (`AttributeForm`).
     AttributeForm { at: Span, kind: AttributeFormKind },
     /// An attribute at `at` that marks no declaration (`AttributeMisplaced`). `trailing` is true
@@ -952,7 +966,7 @@ pub(crate) enum DiagnosticKind {
     /// A range at `at` where it is not allowed, in the way that `form` says.
     RangeOutsideFor { at: Span, form: RangeForm },
     /// A second `==`, `!=` or `is` at `at` in one chain.
-    EqualityChain { at: Span },
+    EqualityChain { at: Span, with_is: bool },
     /// A comparison at `at` that turns a chain around.
     ComparisonDirection { at: Span },
     /// The built-in `name`, at `at`, taken by a class, function, constant, enum, variant or
@@ -2225,15 +2239,22 @@ pub(crate) enum Unwrap {
     LetElse,
     /// A `let` with a pattern and no `else`.
     Let,
+    /// An `is` pattern expression.
+    Is,
+    /// A multi-clause `let`-chain in `if` or `while` where every clause always matches.
+    LetChain {
+        is_while: bool,
+    },
 }
 
 impl Unwrap {
     pub(crate) fn word(self) -> &'static str {
         match self {
-            Unwrap::IfLet => "if let",
-            Unwrap::WhileLet => "while let",
+            Unwrap::IfLet | Unwrap::LetChain { is_while: false } => "if let",
+            Unwrap::WhileLet | Unwrap::LetChain { is_while: true } => "while let",
             Unwrap::LetElse => "let ... else",
             Unwrap::Let => "let",
+            Unwrap::Is => "is",
         }
     }
 }
@@ -2645,6 +2666,8 @@ pub(crate) enum MismatchOrigin {
     Inferred { at: Span, param: String, ty: String },
     /// The rule that `!` takes a `bool`, with optional help for an integer operand.
     LogicalNot { help: Option<String> },
+    /// `!x is P` on a non-`bool` `x`, with insertion spans for `(` and `)`.
+    NegatedIs { open: Span, close: Span },
     /// The rule that a shift amount is an `i64`.
     ShiftAmount,
 }
@@ -2678,7 +2701,9 @@ impl MismatchOrigin {
                 Some(at),
                 format!("this argument gives `{param}` the type `{ty}`"),
             ),
-            Self::LogicalNot { .. } => (None, "`!` takes a `bool`".to_string()),
+            Self::LogicalNot { .. } | Self::NegatedIs { .. } => {
+                (None, "`!` takes a `bool`".to_string())
+            }
             Self::ShiftAmount => (None, "a shift amount is an `i64`".to_string()),
         }
     }
@@ -3042,6 +3067,24 @@ pub(crate) enum ForeignPattern {
     },
     /// Type arguments, `Option<i64>.Some(v)`; the fix deletes them, unless `fix` is false because
     /// a comment lies in them. The type of the matched value gives them.
+    TypeArgs { fix: bool },
+    /// A leading `.` before a variant name, `.Variant`; deleting `remove` is safe when it cannot
+    /// fuse tokens and no comment lies in the gap.
+    LeadingDot { remove: Span, safe: bool },
+}
+
+/// The three error forms of `E0212` (`DotVariantNeedsEnum`).
+pub(crate) enum DotVariantForm {
+    /// No concrete enum or optional type is available at the expression site.
+    Unknown {
+        name: String,
+        enums: Vec<String>,
+        dot: Span,
+        safe: bool,
+    },
+    /// The expected type is known and is neither an enum nor a one-layer optional enum.
+    NotEnum { name: String, expected: String },
+    /// Written type arguments follow `.Variant`; `fix` is true when no comment lies inside them.
     TypeArgs { fix: bool },
 }
 
@@ -6069,6 +6112,76 @@ impl From<DiagnosticKind> for Diagnostic {
                         .with_help("write `x => body`, `(x: Type) => body` or `() => body`")
                 }
             },
+            DiagnosticKind::BindingInIs {
+                name,
+                at,
+                suggestion,
+            } => {
+                let help = match suggestion {
+                    Some(Suggestion { name: variant, .. }) => format!(
+                        "did you mean `{variant}`? Use `_` to ignore a value, or `if let` to bind it"
+                    ),
+                    None => "use `_` to ignore a value, or `if let` to bind it".to_string(),
+                };
+                Diagnostic::coded(code, at, format!("`is` cannot bind `{name}`")).with_help(help)
+            }
+            DiagnosticKind::LetChainOr { at } => Diagnostic::coded(
+                code,
+                at,
+                "`||` cannot mix with `let` in a condition",
+            )
+            .with_help("put parentheses around `||` conditions, such as `(a || b)`"),
+            DiagnosticKind::DotVariantNeedsEnum { form, at } => match form {
+                DotVariantForm::Unknown {
+                    name,
+                    enums,
+                    dot,
+                    safe,
+                } => {
+                    let d =
+                        Diagnostic::coded(code, at, format!("cannot infer an enum type for `.{name}`"));
+                    match enums.as_slice() {
+                        [only] => {
+                            let replacement = format!("{only}.");
+                            let msg = format!("write `{only}.{name}`");
+                            let fix = Fix {
+                                message: msg,
+                                safe,
+                                edits: vec![Edit {
+                                    span: dot,
+                                    replacement,
+                                }],
+                            };
+                            d.with_help(format!("write `{only}.{name}`")).with_fix(fix)
+                        }
+                        [first, second, ..] => d.with_help(format!(
+                            "write the enum name, such as `{first}.{name}` or `{second}.{name}`"
+                        )),
+                        [] => d.with_help(format!(
+                            "write the enum name before `.`, such as `Enum.{name}`"
+                        )),
+                    }
+                }
+                DotVariantForm::NotEnum { name, expected } => Diagnostic::coded(
+                    code,
+                    at,
+                    format!("expected `{expected}`, which is not an enum, for `.{name}`"),
+                )
+                .with_help(format!("write a value of type `{expected}`")),
+                DotVariantForm::TypeArgs { fix } => {
+                    let d = Diagnostic::coded(
+                        code,
+                        at,
+                        "a `.Variant` expression takes no type arguments",
+                    )
+                    .with_help("remove the type arguments; the expected type gives them");
+                    if fix {
+                        d.with_fix(safe_fix("remove the type arguments", at, ""))
+                    } else {
+                        d
+                    }
+                }
+            },
             DiagnosticKind::AttributeForm { at, kind } => match kind {
                 AttributeFormKind::SameLine { next, gap, indent } => {
                     Diagnostic::coded(code, at, "attribute on the same line as what follows it")
@@ -6534,9 +6647,14 @@ impl From<DiagnosticKind> for Diagnostic {
                 }
             }
             DiagnosticKind::RangeOutsideFor { at, form } => form.diagnostic(code, at),
-            DiagnosticKind::EqualityChain { at } => {
-                Diagnostic::coded(code, at, "`==`, `!=` and `is` do not chain")
-                    .with_help("join the comparisons with `&&`")
+            DiagnosticKind::EqualityChain { at, with_is } => {
+                if with_is {
+                    Diagnostic::coded(code, at, "`is` does not chain with comparisons or equality")
+                        .with_help("add parentheses")
+                } else {
+                    Diagnostic::coded(code, at, "`==` and `!=` do not chain")
+                        .with_help("join the comparisons with `&&`")
+                }
             }
             DiagnosticKind::ComparisonDirection { at } => {
                 Diagnostic::coded(code, at, "a comparison chain must go in one direction")
@@ -6709,9 +6827,29 @@ impl From<DiagnosticKind> for Diagnostic {
                     Diagnostic::coded(code, at, format!("expected {want}, found `{got}`"));
                 // A rule labels the mistake. No diagnostic points into the prelude, so a fact
                 // there is a note.
-                let not_int_help = match &origin {
-                    Some(MismatchOrigin::LogicalNot { help }) => help.clone(),
-                    _ => None,
+                let (not_int_help, negated_is_fix) = match &origin {
+                    Some(MismatchOrigin::LogicalNot { help }) => (help.clone(), None),
+                    Some(MismatchOrigin::NegatedIs { open, close }) => (
+                        Some(
+                            "`!` binds tighter than `is`; wrap the `is` expression in parentheses"
+                                .to_string(),
+                        ),
+                        Some(Fix {
+                            message: "wrap the `is` expression in parentheses".to_string(),
+                            safe: true,
+                            edits: vec![
+                                Edit {
+                                    span: *open,
+                                    replacement: "(".to_string(),
+                                },
+                                Edit {
+                                    span: *close,
+                                    replacement: ")".to_string(),
+                                },
+                            ],
+                        }),
+                    ),
+                    _ => (None, None),
                 };
                 d = match origin.map(|origin| origin.text(&want)) {
                     Some((None, text)) => d.with_label(text),
@@ -6721,6 +6859,9 @@ impl From<DiagnosticKind> for Diagnostic {
                 };
                 if let Some(help) = not_int_help {
                     d = d.with_help(help);
+                }
+                if let Some(neg_fix) = negated_is_fix {
+                    d = d.with_fix(neg_fix);
                 }
                 if conversion {
                     d = d.with_help(
@@ -8688,6 +8829,19 @@ impl From<DiagnosticKind> for Diagnostic {
                         d
                     }
                 }
+                ForeignPattern::LeadingDot { remove, safe } => {
+                    let fix = Fix {
+                        message: "remove `.`".to_string(),
+                        safe,
+                        edits: vec![Edit {
+                            span: remove,
+                            replacement: String::new(),
+                        }],
+                    };
+                    Diagnostic::coded(code, remove, "a pattern does not start with `.`")
+                        .with_help("write the variant name without `.`")
+                        .with_fix(fix)
+                }
             },
             DiagnosticKind::CannotMatch { ty, at } => {
                 Diagnostic::coded(code, at, format!("cannot `match` on `{ty}`"))
@@ -8854,10 +9008,14 @@ impl From<DiagnosticKind> for Diagnostic {
                     .with_secondary(operand, format!("this is `{ty}`"));
                     if optional {
                         let why = match keyword {
-                            Unwrap::WhileLet => "to stop at the end",
-                            Unwrap::IfLet => "to skip `None`",
+                            Unwrap::WhileLet | Unwrap::LetChain { is_while: true } => {
+                                "to stop at the end"
+                            }
+                            Unwrap::IfLet | Unwrap::LetChain { is_while: false } => {
+                                "to skip `None`"
+                            }
                             Unwrap::LetElse => "to run the `else` on `None`",
-                            Unwrap::Let => unreachable!(),
+                            Unwrap::Let | Unwrap::Is => unreachable!(),
                         };
                         if mutable {
                             d.with_help(format!(
@@ -8900,11 +9058,15 @@ impl From<DiagnosticKind> for Diagnostic {
                         Plain::Result { .. } => unreachable!(),
                     }
                 }
-                (Unwrap::WhileLet, _) => Diagnostic::coded(
+                (Unwrap::WhileLet | Unwrap::LetChain { is_while: true }, _) => Diagnostic::coded(
                     code,
                     at,
                     "`while let` always matches here, so the pattern never ends the loop",
                 ),
+                (Unwrap::Is, _) => Diagnostic::coded(code, at, "`is` always matches here"),
+                (Unwrap::LetChain { is_while: false }, _) => {
+                    Diagnostic::coded(code, at, "`if let` always matches here")
+                }
             },
             DiagnosticKind::ForeignRange { form, at } => match form {
                 ForeignRange::Exclusive { start, end, remove } => {

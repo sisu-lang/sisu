@@ -273,10 +273,6 @@ impl Checker<'_> {
     /// Each value under `source` that `discard` warns about, pushed to `unused` in source order.
     /// Only the roots, `discard` and `discard_tail`, report, so an inner `if` joins its statement's
     /// fix.
-    #[expect(
-        clippy::too_many_lines,
-        reason = "one arm per expression kind keeps unused-value collection in one dispatch"
-    )]
     fn collect(
         &mut self,
         source: &ast::Expr,
@@ -301,35 +297,10 @@ impl Checker<'_> {
                     else_block: else_checked,
                     ..
                 },
-            )
-            | (
-                ast::ExprKind::IfLet {
-                    then_block,
-                    else_block,
-                    ..
-                },
-                ExprKind::IfSome {
-                    then_block: then_checked,
-                    else_block: else_checked,
-                    ..
-                },
             ) => {
                 self.collect_tail(then_block, then_checked, unused);
                 if let (Some(source), Some(checked)) = (else_block, else_checked) {
                     self.collect_tail(source, checked, unused);
-                }
-            }
-            (
-                ast::ExprKind::IfLet {
-                    then_block,
-                    else_block,
-                    ..
-                },
-                ExprKind::Match { arms, .. },
-            ) => {
-                self.collect_tail(then_block, &arms[0].body, unused);
-                if let Some(source) = else_block {
-                    self.collect_tail(source, &arms[1].body, unused);
                 }
             }
             (ast::ExprKind::Match { arms: sources, .. }, ExprKind::Match { arms, .. }) => {
@@ -367,11 +338,9 @@ impl Checker<'_> {
                     matches!(checked.kind, ExprKind::None)
                         | !matches!(
                             source.kind,
-                            ast::ExprKind::If { .. }
-                                | ast::ExprKind::IfLet { .. }
-                                | ast::ExprKind::Match { .. }
+                            ast::ExprKind::If { .. } | ast::ExprKind::Match { .. }
                         ),
-                    "the checker should lower an `if` to `If`, an `if let` to `IfSome` or `Match`, and a `match` to `Match`"
+                    "the checker should lower an `if` to `If` and a `match` to `Match`"
                 );
                 // `dbg` is meant to be run, so its value may go unused unless it is a result.
                 let dbg = matches!(checked.kind, ExprKind::Dbg { .. });
@@ -657,82 +626,217 @@ impl Checker<'_> {
             StmtKind::While {
                 label,
                 keyword,
-                cond: cond_ast,
+                clauses,
                 body,
             } => {
-                // Only the literal: the AST has no parenthesis node, so `(true)` is it too.
-                let endless = matches!(cond_ast.kind, ast::ExprKind::Bool(true));
-                // W0011 reads what changed from here to the end of the body.
-                let before = (
-                    self.diagnostics.errors(),
-                    self.body.state.writes,
-                    self.body.state.exits,
-                );
-                let nans = self.body.state.nans;
-                let cond = self.in_header(*keyword, label.clone(), |c| {
-                    c.expect(cond_ast, Expectation::Required(Type::BOOL, Origin::None))
-                });
-                // W0005 reports a comparison with `nan` in it, and its fix changes the condition.
-                let nan = self.body.state.nans != nans;
-                let frame =
-                    LoopFrame::new(LoopKind::While, *keyword, label.clone(), Expectation::None);
-                let body_ast_span = body.span;
-                let (checked, frame) = self.loop_body(frame, |c| {
-                    c.body.hints.flags.dropped = Some(body.span);
-                    c.block(body, Expectation::None)
-                });
-                let broken = frame.broken;
-                if endless {
-                    // Writing `loop` over a failed loop (a failed jump, label or `break` value in
-                    // it) could remove its error rather than fix it, and a safe fix may remove
-                    // only its own diagnostic.
-                    self.warn(DiagnosticKind::WhileTrue {
-                        at: keyword.to(cond_ast.span),
-                        fix: frame.failed.is_none(),
+                if let [ast::CondClause::Cond(cond_ast)] = clauses.as_slice() {
+                    // Only the literal: the AST has no parenthesis node, so `(true)` is it too.
+                    let endless = matches!(cond_ast.kind, ast::ExprKind::Bool(true));
+                    // W0011 reads what changed from here to the end of the body.
+                    let before = (
+                        self.diagnostics.errors(),
+                        self.body.state.writes,
+                        self.body.state.exits,
+                    );
+                    let nans = self.body.state.nans;
+                    let cond = self.in_header(*keyword, label.clone(), |c| {
+                        c.expect(cond_ast, Expectation::Required(Type::BOOL, Origin::None))
                     });
+                    // W0005 reports a comparison with `nan`; its fix changes the condition.
+                    let nan = self.body.state.nans != nans;
+                    let frame =
+                        LoopFrame::new(LoopKind::While, *keyword, label.clone(), Expectation::None);
+                    let body_ast_span = body.span;
+                    let (checked, frame) = self.loop_body(frame, |c| {
+                        c.body.hints.flags.dropped = Some(body.span);
+                        c.block(body, Expectation::None)
+                    });
+                    let broken = frame.broken;
+                    if endless {
+                        // Replacing a failed loop with `loop` could hide its error.
+                        // A safe fix may remove only its own diagnostic.
+                        self.warn(DiagnosticKind::WhileTrue {
+                            at: keyword.to(cond_ast.span),
+                            fix: frame.failed.is_none(),
+                        });
+                    }
+                    if let Ok(checked) = &checked {
+                        self.discard_tail(body, checked);
+                    }
+                    let (cond, body) = match (cond, checked) {
+                        (Ok(cond), Ok(body)) => (cond, body),
+                        (cond, body) => {
+                            // A failed loop (a failed jump, label or `break` value in it) has no
+                            // type, so nothing after it reports.
+                            if let Some(failed) = frame.failed {
+                                return Err(Poisoned::untyped(failed));
+                            }
+                            let part = (cond.err().or_else(|| body.err()))
+                                .expect("a `while` that fails should have a failed part");
+                            let ty = if endless && !broken {
+                                Type::NEVER
+                            } else {
+                                Type::UNIT
+                            };
+                            return Err(Poisoned::typed(ty, part.reported));
+                        }
+                    };
+                    if endless {
+                        // A bare `Loop`: `else Break` would give MIR an exit the checker denies.
+                        let ty = if broken { Type::UNIT } else { Type::NEVER };
+                        return Ok(tir::Stmt::Expr(tir::Expr::new(
+                            ExprKind::Loop {
+                                body,
+                                crossed: false,
+                                stashed: false,
+                                cover: None,
+                            },
+                            ty,
+                            stmt.span,
+                        )));
+                    }
+                    // The checker does not see a parser error that the parser kept the loop with.
+                    if !nan && !starts_in(&self.parse_errors, cond_ast.span.to(stmt.span)) {
+                        self.unchanged_condition(cond_ast.span, &cond, before);
+                    }
+                    let loop_cover = Box::new(tir::LoopCover {
+                        span: *keyword,
+                        header_span: keyword.to(cond_ast.span),
+                        body_span: body_ast_span,
+                        body_id: None,
+                        exit_id: None,
+                    });
+                    return Ok(tir::Stmt::Expr(lower_loop(
+                        body,
+                        stmt.span,
+                        Some(loop_cover),
+                        |then_block, exit| ExprKind::If {
+                            clauses: vec![tir::CondClause::Cond {
+                                expr: cond,
+                                cover: None,
+                            }],
+                            then_block,
+                            else_block: Some(Box::new(exit)),
+                            cover: None,
+                        },
+                    )));
                 }
+                if let [ast::CondClause::Let { pattern, value, .. }] = clauses.as_slice() {
+                    let (scrutinee, form, _) = self.in_header(*keyword, label.clone(), |c| {
+                        c.let_value(Unwrap::WhileLet, pattern, value)
+                    });
+                    let frame = LoopFrame::new(
+                        LoopKind::WhileLet,
+                        *keyword,
+                        label.clone(),
+                        Expectation::None,
+                    );
+                    let body_ast_span = body.span;
+                    let ((bound, checked), _) = self.loop_body(frame, |c| {
+                        c.body.hints.flags.dropped = Some(body.span);
+                        c.let_block(Unwrap::WhileLet, &form, pattern, body, Expectation::None)
+                    });
+                    if let Ok(checked) = &checked {
+                        self.discard_tail(body, checked);
+                    }
+                    let (scrutinee, body) = match (scrutinee, checked) {
+                        (Ok(scrutinee), Ok(body)) => (scrutinee, body),
+                        (Err(failed), _) | (_, Err(failed)) => return Err(unit(failed)),
+                    };
+                    let loop_cover = Box::new(tir::LoopCover {
+                        span: *keyword,
+                        header_span: keyword.to(value.span),
+                        body_span: body_ast_span,
+                        body_id: None,
+                        exit_id: None,
+                    });
+                    let clause = match bound {
+                        LetPattern::Some { bind } => tir::CondClause::LetSome {
+                            bind,
+                            scrutinee,
+                            cover: None,
+                        },
+                        LetPattern::Match {
+                            pattern: Ok((pattern, bindings)),
+                        } => tir::CondClause::LetPattern {
+                            pattern,
+                            bindings,
+                            scrutinee,
+                            irrefutable: false,
+                            cover: None,
+                        },
+                        // The scrutinee did not fail, so the pattern failed by its own error.
+                        LetPattern::Match { pattern: Err(own) } => {
+                            let own =
+                                own.expect("a pattern at a typed position should fail by itself");
+                            return Err(Poisoned::typed(Type::UNIT, own));
+                        }
+                    };
+                    return Ok(tir::Stmt::Expr(lower_loop(
+                        body,
+                        stmt.span,
+                        Some(loop_cover),
+                        |then_block, exit| ExprKind::If {
+                            clauses: vec![clause],
+                            then_block,
+                            else_block: Some(Box::new(exit)),
+                            cover: None,
+                        },
+                    )));
+                }
+                let has_let = clauses
+                    .iter()
+                    .any(|c| matches!(c, ast::CondClause::Let { .. }));
+                let (checked_clauses, header_scopes, head_part) =
+                    self.in_header(*keyword, label.clone(), |c| {
+                        c.check_cond_clauses(clauses, true)
+                    });
+                let frame = LoopFrame::new(
+                    if has_let {
+                        LoopKind::WhileLet
+                    } else {
+                        LoopKind::While
+                    },
+                    *keyword,
+                    label.clone(),
+                    Expectation::None,
+                );
+                let body_ast_span = body.span;
+                let header_end = clauses
+                    .last()
+                    .expect("a condition should have at least one clause")
+                    .expr()
+                    .span;
+                let (checked, frame) = self.loop_body(frame, |c| {
+                    let count = header_scopes.len();
+                    for scope in header_scopes {
+                        c.body.state.scopes.push(scope);
+                    }
+                    c.body.hints.flags.dropped = Some(body.span);
+                    let block = c.block(body, Expectation::None);
+                    for _ in 0..count {
+                        c.pop_scope();
+                    }
+                    block
+                });
                 if let Ok(checked) = &checked {
                     self.discard_tail(body, checked);
                 }
-                let (cond, body) = match (cond, checked) {
-                    (Ok(cond), Ok(body)) => (cond, body),
-                    (cond, body) => {
-                        // A failed loop (a failed jump, label or `break` value in it) has no
-                        // type, so nothing after it reports.
+                let (checked_clauses, body) = match (checked_clauses, checked) {
+                    (Some(clauses), Ok(body)) => (clauses, body),
+                    (_, body) => {
                         if let Some(failed) = frame.failed {
                             return Err(Poisoned::untyped(failed));
                         }
-                        let part = (cond.err().or_else(|| body.err()))
-                            .expect("a `while` that fails should have a failed part");
-                        let ty = if endless && !broken {
-                            Type::NEVER
-                        } else {
-                            Type::UNIT
-                        };
-                        return Err(Poisoned::typed(ty, part.reported));
+                        let part = head_part
+                            .or_else(|| body.err().map(|p| p.reported))
+                            .expect("a `while` chain that fails should have a failed part");
+                        return Err(Poisoned::typed(Type::UNIT, part));
                     }
                 };
-                if endless {
-                    // A bare `Loop`: `else Break` would give MIR an exit the checker denies.
-                    let ty = if broken { Type::UNIT } else { Type::NEVER };
-                    return Ok(tir::Stmt::Expr(tir::Expr::new(
-                        ExprKind::Loop {
-                            body,
-                            crossed: false,
-                            stashed: false,
-                            cover: None,
-                        },
-                        ty,
-                        stmt.span,
-                    )));
-                }
-                // The checker does not see a parser error that the parser kept the loop with.
-                if !nan && !starts_in(&self.parse_errors, cond_ast.span.to(stmt.span)) {
-                    self.unchanged_condition(cond_ast.span, &cond, before);
-                }
                 let loop_cover = Box::new(tir::LoopCover {
                     span: *keyword,
-                    header_span: keyword.to(cond_ast.span),
+                    header_span: keyword.to(header_end),
                     body_span: body_ast_span,
                     body_id: None,
                     exit_id: None,
@@ -742,79 +846,10 @@ impl Checker<'_> {
                     stmt.span,
                     Some(loop_cover),
                     |then_block, exit| ExprKind::If {
-                        cond: Box::new(cond),
+                        clauses: checked_clauses,
                         then_block,
                         else_block: Some(Box::new(exit)),
                         cover: None,
-                    },
-                )))
-            }
-            StmtKind::WhileLet {
-                label,
-                keyword,
-                pattern,
-                value,
-                body,
-            } => {
-                let (scrutinee, form, _) = self.in_header(*keyword, label.clone(), |c| {
-                    c.let_value(Unwrap::WhileLet, pattern, value)
-                });
-                let frame = LoopFrame::new(
-                    LoopKind::WhileLet,
-                    *keyword,
-                    label.clone(),
-                    Expectation::None,
-                );
-                let body_ast_span = body.span;
-                let ((bound, checked), _) = self.loop_body(frame, |c| {
-                    c.body.hints.flags.dropped = Some(body.span);
-                    c.let_block(Unwrap::WhileLet, &form, pattern, body, Expectation::None)
-                });
-                if let Ok(checked) = &checked {
-                    self.discard_tail(body, checked);
-                }
-                let (scrutinee, body) = match (scrutinee, checked) {
-                    (Ok(scrutinee), Ok(body)) => (scrutinee, body),
-                    (Err(failed), _) | (_, Err(failed)) => return Err(unit(failed)),
-                };
-                let loop_cover = Box::new(tir::LoopCover {
-                    span: *keyword,
-                    header_span: keyword.to(value.span),
-                    body_span: body_ast_span,
-                    body_id: None,
-                    exit_id: None,
-                });
-                let pattern = match bound {
-                    LetPattern::Some { bind } => {
-                        return Ok(tir::Stmt::Expr(lower_loop(
-                            body,
-                            stmt.span,
-                            Some(loop_cover),
-                            |then_block, exit| ExprKind::IfSome {
-                                origin: Box::new(tir::IfSomeOrigin::IfLet),
-                                bind,
-                                scrutinee: Box::new(scrutinee),
-                                then_block,
-                                else_block: Some(Box::new(exit)),
-                                cover: None,
-                            },
-                        )));
-                    }
-                    LetPattern::Match {
-                        pattern: Ok(pattern),
-                    } => pattern,
-                    // The scrutinee did not fail, so the pattern failed by its own error.
-                    LetPattern::Match { pattern: Err(own) } => {
-                        let own = own.expect("a pattern at a typed position should fail by itself");
-                        return Err(Poisoned::typed(Type::UNIT, own));
-                    }
-                };
-                Ok(tir::Stmt::Expr(lower_loop(
-                    body,
-                    stmt.span,
-                    Some(loop_cover),
-                    |then_block, exit| {
-                        self.if_let_match(scrutinee, pattern, then_block, Some(exit), None)
                     },
                 )))
             }
@@ -1074,7 +1109,10 @@ impl Checker<'_> {
                 },
                 tir::Stmt::Expr(expr(
                     ExprKind::If {
-                        cond: Box::new(flag()),
+                        clauses: vec![tir::CondClause::Cond {
+                            expr: flag(),
+                            cover: None,
+                        }],
                         then_block: block(vec![step]),
                         else_block: None,
                         cover: None,
@@ -1114,7 +1152,10 @@ impl Checker<'_> {
             span,
             Some(loop_cover),
             |then_block, exit| ExprKind::If {
-                cond: Box::new(expr(cond, Type::BOOL)),
+                clauses: vec![tir::CondClause::Cond {
+                    expr: expr(cond, Type::BOOL),
+                    cover: None,
+                }],
                 then_block,
                 else_block: Some(Box::new(exit)),
                 cover: None,

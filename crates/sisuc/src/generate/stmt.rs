@@ -1431,7 +1431,7 @@ impl Gen<'_> {
         };
         self.w.text("if ");
         let cond_start = self.w.at();
-        let (_, binding) = self.condition();
+        let (_, binding, has_let) = self.condition();
         let cond = cond_start..self.w.at();
         let mut arms = Vec::new();
         self.conditionally(|g| {
@@ -1461,7 +1461,7 @@ impl Gen<'_> {
                 arms.push(arm..g.w.at());
             }
         });
-        self.swap(cond, &arms);
+        self.swap(cond, &arms, has_let);
     }
 
     /// `let mut c = n` and `while c > 0 [&& cond] { c -= 1 ... }`: at most `MAX_BOUND` runs of
@@ -1667,9 +1667,22 @@ impl Gen<'_> {
             g.ctx.synth = true;
             let value = g.in_header(|g| g.expr(&payload, MAX_SIZE));
             g.cost.exit_loop();
-            g.w.text(" } else { None }) ");
+            g.w.text(" } else { None })");
             let loops = g.cost.depth() + 1;
-            let binding = name.map(|name| Var::new(name, payload, false, value.size, 0, loops));
+            let mut binding = name.map(|name| Var::new(name, payload, false, value.size, 0, loops));
+            if g.pick(3) == 0 && g.spend(1) {
+                g.w.text(" && (");
+                let pushed = binding.is_some();
+                if let Some(var) = binding {
+                    g.scope.vars.push(var);
+                }
+                g.cost.enter_condition(bound);
+                g.conditionally(|g| g.in_header(|g| g.expr(&Ty::Bool, 0)));
+                g.cost.exit_loop();
+                binding = if pushed { g.scope.vars.pop() } else { None };
+                g.w.text(")");
+            }
+            g.w.text(" ");
             g.cost.enter_loop(bound);
             g.loop_body(label, &format!("{counter} -= 1"), binding);
             g.cost.exit_loop();
@@ -2066,7 +2079,7 @@ impl Gen<'_> {
     }
 
     /// Writes a loop's header by `write`, where no jump goes (E0082).
-    fn in_header<T>(&mut self, write: impl FnOnce(&mut Self) -> T) -> T {
+    pub(super) fn in_header<T>(&mut self, write: impl FnOnce(&mut Self) -> T) -> T {
         let jumps = std::mem::take(&mut self.jumps);
         let result = write(self);
         self.jumps = jumps;

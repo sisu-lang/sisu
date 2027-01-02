@@ -1,7 +1,7 @@
 //! Branches: `if`, `if let` and the join of branch types.
 
 use super::expr::{fits, takes_unit};
-use super::generic::{Ahead, PickWait};
+use super::generic::{Ahead, PickWait, cond_clauses_span};
 use super::infer::Kind;
 use super::join::{Heading, JoinForm, JoinMember, Place};
 use super::pattern::LetPattern;
@@ -11,9 +11,10 @@ use super::{
     is_failed_some, is_jumped, value_span,
 };
 use crate::ast;
-use crate::diagnostic::Unwrap;
+use crate::diagnostic::{DiagnosticKind, Plain, Unwrap};
 use crate::source::Span;
 use crate::tir::{self, Type, TypeKind};
+use rustc_hash::FxHashMap;
 
 /// `span`, the span of an `if` with no `else`, when its `then` block has a value: such an `if` has
 /// none (see `Poisoned::valueless`). `if_let` says that it is an `if let`, and goes with it.
@@ -108,9 +109,74 @@ impl Checker<'_> {
         })
     }
 
-    /// Without an `else`, `unit`. With one, the branches joined (see `branches`), also when the
-    /// condition failed.
+    /// Checks an `if` or `if let` chain expression over `clauses`. Without an `else`, its type is
+    /// `unit`. With one, the branches join (see `branches`), also when a header clause failed.
     pub(super) fn if_expr(
+        &mut self,
+        span: Span,
+        clauses: &[ast::CondClause],
+        then_block: &ast::Block,
+        else_block: Option<&ast::Block>,
+        expected: Expectation,
+    ) -> Checked {
+        if let [ast::CondClause::Cond(cond)] = clauses {
+            return self.if_cond_single(span, cond, then_block, else_block, expected);
+        }
+        if let [ast::CondClause::Let { pattern, value, .. }] = clauses {
+            return self.if_let_single(span, pattern, value, then_block, else_block, expected);
+        }
+        let dropped = self.body.hints.flags.dropped == Some(span);
+        let has_let = clauses
+            .iter()
+            .any(|c| matches!(c, ast::CondClause::Let { .. }));
+        let (checked_clauses, mut header_scopes, head_part) =
+            if let Some((_, Ahead::Clauses(checked, scopes, err))) =
+                self.kept(cond_clauses_span(clauses), true)
+            {
+                (checked, scopes, err)
+            } else {
+                self.check_cond_clauses(clauses, false)
+            };
+        let (then, other, ty) = self.branches(
+            span,
+            (then_block, else_block),
+            (expected, dropped, head_part.is_some()),
+            &mut header_scopes,
+            |_| None,
+            |c, expected| c.block(then_block, expected),
+        );
+        for scope in header_scopes {
+            self.body.state.scopes.push(scope);
+            self.pop_scope();
+        }
+        let valueless = valueless_join((span, has_let), else_block, &then);
+        let part = head_part
+            .or_else(|| then.as_ref().err().map(Poisoned::reported))
+            .or_else(|| {
+                other
+                    .as_ref()
+                    .and_then(|o| o.as_ref().err().map(Poisoned::reported))
+            });
+        match (checked_clauses, then, other.transpose(), ty) {
+            (Some(clauses), Ok(then_block), Ok(else_block), Ok(ty)) => Ok(tir::Expr::new(
+                tir::ExprKind::If {
+                    clauses,
+                    then_block,
+                    else_block: else_block.map(Box::new),
+                    cover: None,
+                },
+                ty,
+                span,
+            )),
+            (.., ty) => self.failed_join(ty, part).map_err(|failed| Poisoned {
+                valueless,
+                ..failed
+            }),
+        }
+    }
+
+    /// Checks a single-clause boolean `if cond { ... }`.
+    fn if_cond_single(
         &mut self,
         span: Span,
         cond: &ast::Expr,
@@ -132,6 +198,7 @@ impl Checker<'_> {
             span,
             (then_block, else_block),
             (expected, dropped, cond.is_err()),
+            &mut Vec::new(),
             |_| None,
             |c, expected| c.block(then_block, expected),
         );
@@ -159,7 +226,10 @@ impl Checker<'_> {
                 }));
                 Ok(tir::Expr::new(
                     tir::ExprKind::If {
-                        cond: Box::new(cond),
+                        clauses: vec![tir::CondClause::Cond {
+                            expr: cond,
+                            cover: None,
+                        }],
                         then_block,
                         else_block: else_block.map(Box::new),
                         cover,
@@ -175,11 +245,9 @@ impl Checker<'_> {
         }
     }
 
-    /// `if let pattern = value { ... }`, typed as `if`; what `pattern` binds is in scope in the
-    /// first block. On an optional it is an `IfSome`, on an enum a `Match` (`if_let_match`).
-    /// A `value` that is neither is reported, and the branches are still joined: what `pattern`
-    /// binds is then untyped, so a branch that uses it fails.
-    pub(super) fn if_let(
+    /// Checks a single-clause `if let pattern = value { ... }`, producing a unified
+    /// `tir::ExprKind::If` with one `LetSome` or `LetPattern` clause.
+    fn if_let_single(
         &mut self,
         span: Span,
         pattern: &ast::Pattern,
@@ -205,6 +273,7 @@ impl Checker<'_> {
             span,
             (then_block, else_block),
             (expected, dropped, scrutinee.is_err()),
+            &mut Vec::new(),
             |c| Some(c.bind_pattern(Some(Unwrap::IfLet), &form, pattern, None)),
             |c, expected| {
                 let (bound, block) =
@@ -221,27 +290,27 @@ impl Checker<'_> {
             self.source
                 .token_in_gap(Span::new(then_ast_span.end(), eb.start()), "else")
         });
-        let cover = || {
-            Some(Box::new(tir::BranchCover {
-                origin: tir::CoverOrigin::If,
-                then_span: if_kw,
-                then_body: Some(then_ast_span),
-                else_span,
-                else_body: else_ast_span,
-                header_span: Some(if_kw.to(value_expr_span)),
-                then_id: None,
-                else_id: None,
-            }))
-        };
+        let cover = Some(Box::new(tir::BranchCover {
+            origin: tir::CoverOrigin::If,
+            then_span: if_kw,
+            then_body: Some(then_ast_span),
+            else_span,
+            else_body: else_ast_span,
+            header_span: Some(if_kw.to(value_expr_span)),
+            then_id: None,
+            else_id: None,
+        }));
         let kind = match (scrutinee, then, other.transpose(), bound) {
             (Ok(scrutinee), Ok(then_block), Ok(else_block), LetPattern::Some { bind }) => {
-                tir::ExprKind::IfSome {
-                    origin: Box::new(tir::IfSomeOrigin::IfLet),
-                    bind,
-                    scrutinee: Box::new(scrutinee),
+                tir::ExprKind::If {
+                    clauses: vec![tir::CondClause::LetSome {
+                        bind,
+                        scrutinee,
+                        cover: None,
+                    }],
                     then_block,
                     else_block: else_block.map(Box::new),
-                    cover: cover(),
+                    cover,
                 }
             }
             (
@@ -249,9 +318,20 @@ impl Checker<'_> {
                 Ok(then_block),
                 Ok(else_block),
                 LetPattern::Match {
-                    pattern: Ok(pattern),
+                    pattern: Ok((pattern, bindings)),
                 },
-            ) => self.if_let_match(scrutinee, pattern, then_block, else_block, cover()),
+            ) => tir::ExprKind::If {
+                clauses: vec![tir::CondClause::LetPattern {
+                    pattern,
+                    bindings,
+                    scrutinee,
+                    irrefutable: false,
+                    cover: None,
+                }],
+                then_block,
+                else_block: else_block.map(Box::new),
+                cover,
+            },
             (scrutinee, then, other, bound) => {
                 // A pattern at an `Error` position fails with the scrutinee, which comes first.
                 let pattern = match bound {
@@ -273,6 +353,138 @@ impl Checker<'_> {
         Ok(tir::Expr::new(kind, ty, span))
     }
 
+    /// Checks multi-clause `clauses` left to right. Returns the checked clauses when none failed,
+    /// the scopes pushed for `let` clauses, and the first failure proof.
+    #[expect(
+        clippy::type_complexity,
+        reason = "returns checked clauses, header scopes, and optional first error for if/while callers"
+    )]
+    pub(super) fn check_cond_clauses(
+        &mut self,
+        clauses: &[ast::CondClause],
+        is_while: bool,
+    ) -> (
+        Option<Vec<tir::CondClause>>,
+        Vec<FxHashMap<crate::symbol::Symbol, super::Binding>>,
+        Option<Reported>,
+    ) {
+        let mut out = Vec::with_capacity(clauses.len());
+        let mut scopes = 0usize;
+        let mut first_err = None;
+        let mut all_irrefutable = clauses.len() > 1;
+        let mut pat_span: Option<Span> = None;
+        let keyword = Unwrap::LetChain { is_while };
+        for clause in clauses {
+            match clause {
+                ast::CondClause::Cond(expr) => {
+                    all_irrefutable = false;
+                    let checked = if clauses.len() > 1 && expr.is_jump() {
+                        self.expr(expr, Expectation::Required(Type::BOOL, Origin::Condition))
+                    } else {
+                        self.operand(expr, Expectation::Required(Type::BOOL, Origin::Condition))
+                            .0
+                    };
+                    match checked {
+                        Ok(expr) => out.push(tir::CondClause::Cond { expr, cover: None }),
+                        Err(failed) => {
+                            first_err.get_or_insert_with(|| failed.reported());
+                        }
+                    }
+                }
+                ast::CondClause::Let { pattern, value, .. } => {
+                    pat_span = Some(match pat_span {
+                        None => pattern.span,
+                        Some(prev) => prev.to(pattern.span),
+                    });
+                    let (scrutinee, form, _) = self.let_value(keyword, pattern, value);
+                    self.body.state.scopes.push(FxHashMap::default());
+                    let (bound, _) = self.bind_pattern(Some(keyword), &form, pattern, None);
+                    // Keep the scope active for subsequent clauses; count how many were pushed.
+                    scopes += 1;
+                    let irrefutable = self.pattern_always_matches(&form, &bound);
+                    if !irrefutable {
+                        all_irrefutable = false;
+                    }
+                    match (scrutinee, bound) {
+                        (Ok(scrutinee), LetPattern::Some { bind }) => {
+                            out.push(tir::CondClause::LetSome {
+                                bind,
+                                scrutinee,
+                                cover: None,
+                            });
+                        }
+                        (
+                            Ok(scrutinee),
+                            LetPattern::Match {
+                                pattern: Ok((pattern, bindings)),
+                            },
+                        ) => {
+                            out.push(tir::CondClause::LetPattern {
+                                pattern,
+                                bindings,
+                                scrutinee,
+                                irrefutable,
+                                cover: None,
+                            });
+                        }
+                        (scrutinee, bound) => {
+                            let pat_err = match bound {
+                                LetPattern::Match { pattern: Err(own) } => own,
+                                LetPattern::Match { pattern: Ok(_) } | LetPattern::Some { .. } => {
+                                    None
+                                }
+                            };
+                            let err = scrutinee.err().map(|p| p.reported()).or(pat_err);
+                            if let Some(err) = err {
+                                first_err.get_or_insert(err);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        let header_scopes = self
+            .body
+            .state
+            .scopes
+            .drain(self.body.state.scopes.len() - scopes..)
+            .collect();
+        if first_err.is_none()
+            && all_irrefutable
+            && let Some(at) = pat_span
+        {
+            let reported = self.error(DiagnosticKind::AlwaysMatches {
+                keyword,
+                at,
+                plain: Plain::No,
+            });
+            first_err = Some(reported);
+        }
+        let checked = if first_err.is_none() { Some(out) } else { None };
+        (checked, header_scopes, first_err)
+    }
+
+    /// Pushes `header_scopes` while running `f`, then restores them into `header_scopes`.
+    fn with_header_scopes<R>(
+        &mut self,
+        header_scopes: &mut Vec<FxHashMap<crate::symbol::Symbol, super::Binding>>,
+        f: impl FnOnce(&mut Self) -> R,
+    ) -> R {
+        let count = header_scopes.len();
+        if count == 0 {
+            return f(self);
+        }
+        self.body.state.scopes.append(header_scopes);
+        let result = f(self);
+        header_scopes.extend(
+            self.body
+                .state
+                .scopes
+                .drain(self.body.state.scopes.len() - count..),
+        );
+        result
+    }
+
     /// The blocks of the `if` or `if let` at `span`, `then` checking the first, and their type:
     /// `unit` without an `else`; else their join (see `join_blocks`). With `dropped`, no code uses
     /// the value (see `ExprFlags::dropped`). `head_failed` says that the condition or the value of
@@ -282,13 +494,18 @@ impl Checker<'_> {
         span: Span,
         (then_block, else_block): (&ast::Block, Option<&ast::Block>),
         (expected, dropped, head_failed): (Expectation, bool, bool),
+        header_scopes: &mut Vec<FxHashMap<crate::symbol::Symbol, super::Binding>>,
         bind_then: impl FnOnce(&mut Self) -> Option<(LetPattern, Option<Checked>)>,
         then: impl FnOnce(&mut Self, Expectation) -> CheckedBlock,
     ) -> (CheckedBlock, Option<CheckedBlock>, Result<Type, Poisoned>) {
         let Some(else_block) = else_block else {
             // Without an `else`, no code uses the value of the `then` block.
             self.body.hints.flags.dropped = Some(then_block.span);
-            return (then(self, Expectation::None), None, Ok(Type::UNIT));
+            return (
+                self.with_header_scopes(header_scopes, |c| then(c, Expectation::None)),
+                None,
+                Ok(Type::UNIT),
+            );
         };
         let inner = self.branches_expect(expected);
         let member_exp = branch_expectation(inner);
@@ -297,6 +514,7 @@ impl Checker<'_> {
             span,
             (then_block, else_block),
             (member_exp, dropped),
+            header_scopes,
             bind_then,
             then,
         );
@@ -331,50 +549,57 @@ impl Checker<'_> {
     }
 
     /// Checks the `then` and `else` blocks, deferring any branch that waits for a context pick
-    /// or closure-literal guidance.
+    /// or contextual-member guidance.
     #[expect(
         clippy::too_many_lines,
-        reason = "fast path, closure-guided branch order, and pick-wait branch order live together"
+        reason = "fast path, contextual-guided branch order, and pick-wait branch order live together"
     )]
     fn check_two_branches(
         &mut self,
         span: Span,
         (then_block, else_block): (&ast::Block, &ast::Block),
         (member_exp, dropped): (Expectation, bool),
+        header_scopes: &mut Vec<FxHashMap<crate::symbol::Symbol, super::Binding>>,
         bind_then: impl FnOnce(&mut Self) -> Option<(LetPattern, Option<Checked>)>,
         then: impl FnOnce(&mut Self, Expectation) -> CheckedBlock,
     ) -> (CheckedBlock, CheckedBlock) {
         let outer_guide = self.pick_guide(span);
-        let (then_closure, guide_closures) = if self.has_concrete_fn_expectation(member_exp) {
-            (false, false)
-        } else {
-            let then_c = self.block_is_closure_member(then_block);
-            let else_c = self.block_is_closure_member(else_block);
-            (then_c, then_c != else_c)
+        let then_need = self
+            .block_contextual_need(then_block)
+            .filter(|&n| !self.has_concrete_contextual_expectation(member_exp, n));
+        let else_need = self
+            .block_contextual_need(else_block)
+            .filter(|&n| !self.has_concrete_contextual_expectation(member_exp, n));
+        let guide_need = match (then_need, else_need) {
+            (Some(need), None) => Some((true, need)),
+            (None, Some(need)) => Some((false, need)),
+            _ => None,
         };
         if self.ambiguous_methods.is_empty()
             || matches!(member_exp, Expectation::Required(ty, _) if !self.table.resolve(ty).holds_infer())
         {
-            if guide_closures && then_closure {
-                self.body.hints.flags.dropped = dropped.then_some(else_block.span);
-                let mut other = self.block(else_block, member_exp);
-                let closure_exp = self
-                    .peek_closure_block_fn(&mut other)
-                    .map_or(member_exp, |ty| Expectation::Required(ty, Origin::None));
+            if let Some((then_waits, need)) = guide_need {
+                if then_waits {
+                    self.body.hints.flags.dropped = dropped.then_some(else_block.span);
+                    let mut other = self.block(else_block, member_exp);
+                    let guides = self.peek_sibling_guides_block(&mut other);
+                    let ctx_exp = guides.expectation_for(need, member_exp);
+                    self.body.hints.flags.dropped = dropped.then_some(then_block.span);
+                    let first = self.with_header_scopes(header_scopes, |c| then(c, ctx_exp));
+                    return (first, other);
+                }
                 self.body.hints.flags.dropped = dropped.then_some(then_block.span);
-                let first = then(self, closure_exp);
+                let mut first = self.with_header_scopes(header_scopes, |c| then(c, member_exp));
+                let guides = self.peek_sibling_guides_block(&mut first);
+                let else_exp = guides.expectation_for(need, member_exp);
+                self.body.hints.flags.dropped = dropped.then_some(else_block.span);
+                let other = self.block(else_block, else_exp);
                 return (first, other);
             }
             self.body.hints.flags.dropped = dropped.then_some(then_block.span);
-            let mut first = then(self, member_exp);
-            let else_exp = if guide_closures {
-                self.peek_closure_block_fn(&mut first)
-                    .map_or(member_exp, |ty| Expectation::Required(ty, Origin::None))
-            } else {
-                member_exp
-            };
+            let first = self.with_header_scopes(header_scopes, |c| then(c, member_exp));
             self.body.hints.flags.dropped = dropped.then_some(else_block.span);
-            let other = self.block(else_block, else_exp);
+            let other = self.block(else_block, member_exp);
             return (first, other);
         }
         let wait_exp = if matches!(member_exp, Expectation::Required(..)) {
@@ -394,42 +619,51 @@ impl Checker<'_> {
         };
         let then_guide = outer_guide.map(|(ty, allow)| (then_block.span, ty, allow));
         let else_guide = outer_guide.map(|(ty, allow)| (else_block.span, ty, allow));
-        if guide_closures {
+        if let Some((then_waits, need)) = guide_need {
             return self.ranked(|c| {
-                if then_closure {
+                if then_waits {
                     c.body.hints.flags.dropped = dropped.then_some(else_block.span);
                     let other = c.with_pick_guide(else_guide, |c| c.block(else_block, member_exp));
-                    let (other, early) = pick_from(c, other, value_span(else_block));
+                    let (mut other, early) = pick_from(c, other, value_span(else_block));
                     let guide = effective_pick_guide(early, outer_guide)
                         .map(|(ty, allow)| (then_block.span, ty, allow));
-                    let closure_exp = c.closure_member_expectation(
-                        [block_type(&other), early.map(|(raw, _)| raw)],
-                        wait_exp,
+                    let mut guides = c.peek_sibling_guides_block(&mut other);
+                    guides.merge(
+                        c.collect_sibling_guides([block_type(&other), early.map(|(raw, _)| raw)]),
                     );
+                    let ctx_exp = guides.expectation_for(need, wait_exp);
                     c.body.hints.flags.dropped = dropped.then_some(then_block.span);
-                    let first = c.with_pick_guide(guide, |c| then(c, closure_exp));
+                    let first = c.with_pick_guide(guide, |c| {
+                        c.with_header_scopes(header_scopes, |c| then(c, ctx_exp))
+                    });
                     (first, other)
                 } else {
                     c.body.hints.flags.dropped = dropped.then_some(then_block.span);
-                    let first = c.with_pick_guide(then_guide, |c| then(c, member_exp));
-                    let (first, early) = pick_from(c, first, value_span(then_block));
+                    let first = c.with_pick_guide(then_guide, |c| {
+                        c.with_header_scopes(header_scopes, |c| then(c, member_exp))
+                    });
+                    let (mut first, early) = pick_from(c, first, value_span(then_block));
                     let guide = effective_pick_guide(early, outer_guide)
                         .map(|(ty, allow)| (else_block.span, ty, allow));
-                    let closure_exp = c.closure_member_expectation(
-                        [block_type(&first), early.map(|(raw, _)| raw)],
-                        wait_exp,
+                    let mut guides = c.peek_sibling_guides_block(&mut first);
+                    guides.merge(
+                        c.collect_sibling_guides([block_type(&first), early.map(|(raw, _)| raw)]),
                     );
+                    let ctx_exp = guides.expectation_for(need, wait_exp);
                     c.body.hints.flags.dropped = dropped.then_some(else_block.span);
-                    let other = c.with_pick_guide(guide, |c| c.block(else_block, closure_exp));
+                    let other = c.with_pick_guide(guide, |c| c.block(else_block, ctx_exp));
                     (first, other)
                 }
             });
         }
         self.ranked(|c| {
-            let then_wait = c.block_pick_wait(then_block, bind_then);
+            let then_wait =
+                c.with_header_scopes(header_scopes, |c| c.block_pick_wait(then_block, bind_then));
             if then_wait == PickWait::Ready {
                 c.body.hints.flags.dropped = dropped.then_some(then_block.span);
-                let first = c.with_pick_guide(then_guide, |c| then(c, member_exp));
+                let first = c.with_pick_guide(then_guide, |c| {
+                    c.with_header_scopes(header_scopes, |c| then(c, member_exp))
+                });
                 let else_wait = c.block_pick_wait(else_block, |_| None);
                 if else_wait == PickWait::Ready {
                     c.body.hints.flags.dropped = dropped.then_some(else_block.span);
@@ -452,11 +686,15 @@ impl Checker<'_> {
                     let guide = effective_pick_guide(early, outer_guide)
                         .map(|(ty, allow)| (then_block.span, ty, allow));
                     c.body.hints.flags.dropped = dropped.then_some(then_block.span);
-                    let first = c.with_pick_guide(guide, |c| then(c, wait_exp));
+                    let first = c.with_pick_guide(guide, |c| {
+                        c.with_header_scopes(header_scopes, |c| then(c, wait_exp))
+                    });
                     (first, other)
                 } else if then_wait == PickWait::SelfSettling {
                     c.body.hints.flags.dropped = dropped.then_some(then_block.span);
-                    let first = c.with_pick_guide(then_guide, |c| then(c, member_exp));
+                    let first = c.with_pick_guide(then_guide, |c| {
+                        c.with_header_scopes(header_scopes, |c| then(c, member_exp))
+                    });
                     let (first, early) = pick_from(c, first, value_span(then_block));
                     let guide = effective_pick_guide(early, outer_guide)
                         .map(|(ty, allow)| (else_block.span, ty, allow));
@@ -465,7 +703,9 @@ impl Checker<'_> {
                     (first, other)
                 } else {
                     c.body.hints.flags.dropped = dropped.then_some(then_block.span);
-                    let first = c.with_pick_guide(then_guide, |c| then(c, member_exp));
+                    let first = c.with_pick_guide(then_guide, |c| {
+                        c.with_header_scopes(header_scopes, |c| then(c, member_exp))
+                    });
                     c.body.hints.flags.dropped = dropped.then_some(else_block.span);
                     let other = c.with_pick_guide(else_guide, |c| c.block(else_block, member_exp));
                     (first, other)
@@ -482,12 +722,24 @@ impl Checker<'_> {
         match expected {
             Expectation::Required(want, _)
                 if !self.optional_open_number(want)
+                    && !self.enum_or_optional_enum(want)
                     && (self.bare_variable(want) || self.table.holds_local(want)) =>
             {
                 Expectation::None
             }
             _ => expected,
         }
+    }
+
+    /// Whether `ty` resolves to an enum or a one-layer optional enum (even with open type args).
+    fn enum_or_optional_enum(&self, ty: Type) -> bool {
+        let resolved = self.table.resolve(ty);
+        let inner = if let TypeKind::Optional(inner) = resolved.kind() {
+            self.table.resolve(inner)
+        } else {
+            resolved
+        };
+        matches!(inner.kind(), TypeKind::Enum(..))
     }
 
     /// Whether `ty` is an inference variable with no type yet, or wrapped layers around one.

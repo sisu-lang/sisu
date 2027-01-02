@@ -1,0 +1,10 @@
+error[E0211]: `||` cannot mix with `let` in a condition
+ --> E0211.sisu:2:10
+  |
+2 |     if a || b && let x = o {
+  |          ^^
+  |
+  = help: put parentheses around `||` conditions, such as `(a || b)`
+
+sisu: 1 error
+sisu: for more on a code, run `sisu explain <code>`: E0211

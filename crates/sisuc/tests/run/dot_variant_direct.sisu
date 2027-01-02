@@ -1,0 +1,51 @@
+// GIVEN direct expected-type positions using contextual `.Variant` syntax
+// WHEN each value is constructed and printed
+// THEN every position resolves the enum variant and prints its value
+enum Kind {
+    Ident
+    Num(i64)
+    Rect(w: i64, h: i64)
+}
+
+struct T {
+    k: Kind
+}
+
+enum E {
+    Wrap(Kind)
+}
+
+fn take_kind(k: Kind) {
+    print(k) // Ident
+}
+
+fn ret_kind() -> Kind {
+    return .Ident
+}
+
+fn tail_kind() -> Kind {
+    .Ident
+}
+
+fn main() {
+    let k1: Kind = .Ident
+    print(k1) // Ident
+    let k2: Kind = .Num(7)
+    print(k2) // Num(7)
+    let k3: Kind = .Rect(w: 3, h: 4)
+    print(k3) // Rect(w: 3, h: 4)
+    take_kind(.Ident)
+    print(T(k: .Num(2))) // T(k: Num(2))
+    print(E.Wrap(.Ident)) // Wrap(Ident)
+    print(ret_kind()) // Ident
+    print(tail_kind()) // Ident
+    let mut k4 = Kind.Ident
+    k4 = .Num(9)
+    print(k4) // Num(9)
+    let k5: Kind = loop {
+        break .Ident
+    }
+    print(k5) // Ident
+    let xs: [Kind] = [.Ident; 2]
+    print(xs) // [Ident, Ident]
+}

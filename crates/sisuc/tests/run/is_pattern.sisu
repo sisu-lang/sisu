@@ -1,0 +1,33 @@
+// GIVEN values of enums, optionals, chars, integers, and bools
+// WHEN `is` tests them against variants, literals, wildcards, ranges, and `|` alternatives
+// THEN each `is` expression produces the expected bool result
+enum Tok {
+    Plus
+    Minus
+    Num(i64)
+}
+
+fn main() {
+    print(Tok.Plus is Plus | Minus) // true
+    print(Tok.Minus is Plus | Minus) // true
+    print(Tok.Num(3) is Plus | Minus) // false
+    print(Tok.Num(3) is Num(3)) // true
+    print(Tok.Num(3) is Num(4)) // false
+    print(Tok.Num(3) is Num(_)) // true
+    let c = 'M'
+    print(c is 'a'..='z' | 'A'..='Z') // true
+    let o: i64? = Some(5)
+    print(o is 5) // true
+    print(o is 6) // false
+    print(o is None) // false
+    print(o is Some(_)) // true
+    let none: i64? = None
+    print(none is None) // true
+    print(none is Some(_)) // false
+    let n = 4
+    print((n & 6) is 4 | 6) // true
+    let p: i64? = Some(1)
+    print(!(p is None)) // true
+    let flag = false
+    print(!flag is true) // true
+}

@@ -165,8 +165,8 @@ impl Checker<'_> {
         picked
     }
 
-    /// Checks array elements with non-closure elements first so closure elements get one
-    /// candidate function type without re-checking.
+    /// Checks array elements with concrete elements first so each contextual element gets one
+    /// sibling guide for its own `ContextualNeed` without re-checking.
     fn check_array_elements_guided(
         &mut self,
         elements: &[ast::Expr],
@@ -174,23 +174,26 @@ impl Checker<'_> {
         outer_target: Option<(Type, Span)>,
     ) -> Vec<Checked> {
         let mut slots: Vec<Option<Checked>> = (0..elements.len()).map(|_| None).collect();
-        let mut closure_indices = Vec::new();
+        let mut deferred = Vec::new();
         for (i, e) in elements.iter().enumerate() {
-            if self.expr_is_closure_member(e) {
-                closure_indices.push(i);
+            if let Some(need) = self
+                .contextual_need(e)
+                .filter(|&n| !self.has_concrete_contextual_expectation(member, n))
+            {
+                deferred.push((i, need));
             } else {
                 slots[i] = Some(self.check_one_element(e, member, outer_target));
             }
         }
-        let closure_exp = slots
-            .iter_mut()
-            .find_map(|slot| {
-                slot.as_mut()
-                    .and_then(|val| self.peek_closure_member_fn(val))
-            })
-            .map_or(member, |ty| Expectation::Required(ty, Origin::None));
-        for i in closure_indices {
-            slots[i] = Some(self.check_one_element(&elements[i], closure_exp, outer_target));
+        let mut guides = super::closure::SiblingGuides::default();
+        for slot in &mut slots {
+            if let Some(val) = slot.as_mut() {
+                guides.merge(self.peek_sibling_guides_member(val));
+            }
+        }
+        for (i, need) in deferred {
+            let ctx_exp = guides.expectation_for(need, member);
+            slots[i] = Some(self.check_one_element(&elements[i], ctx_exp, outer_target));
         }
         slots
             .into_iter()
@@ -212,11 +215,11 @@ impl Checker<'_> {
             expected_element(Some(ty), &self.table, self.result_id())
                 .map(|el| (el, mode.inside_container()))
         });
-        let guide_closures = self.should_guide_closure_members(member, elements);
+        let guide_ctx = self.should_guide_contextual_members(member, elements);
         let mut values: Vec<Checked> = if self.ambiguous_methods.is_empty()
             || matches!(member, Expectation::Required(ty, _) if !ty.holds_infer())
         {
-            if guide_closures {
+            if guide_ctx {
                 self.check_array_elements_guided(elements, member, outer_target)
             } else {
                 elements
@@ -230,10 +233,14 @@ impl Checker<'_> {
                 let mut early_indices: Vec<usize> = Vec::new();
                 let mut self_settling: Vec<usize> = Vec::new();
                 let mut pure_waiting: Vec<usize> = Vec::new();
-                let mut closure_indices: Vec<usize> = Vec::new();
+                let mut deferred: Vec<(usize, super::closure::ContextualNeed)> = Vec::new();
                 for (i, e) in elements.iter().enumerate() {
-                    if guide_closures && c.expr_is_closure_member(e) {
-                        closure_indices.push(i);
+                    if guide_ctx
+                        && let Some(need) = c
+                            .contextual_need(e)
+                            .filter(|&n| !c.has_concrete_contextual_expectation(member, n))
+                    {
+                        deferred.push((i, need));
                         continue;
                     }
                     match c.pick_wait(e) {
@@ -264,20 +271,21 @@ impl Checker<'_> {
                     }
                     early_indices.extend(group);
                 }
-                if !closure_indices.is_empty() {
+                if !deferred.is_empty() {
                     let early = c.array_early_pick(elements, &mut slots, &early_indices);
                     let effective = super::branch::effective_pick_guide(early, outer_guide);
-                    let closure_exp = c.closure_member_expectation(
-                        early_indices
-                            .iter()
-                            .filter_map(|&i| slots[i].as_ref().map(type_of))
-                            .chain(std::iter::once(early.map(|(raw, _)| raw))),
-                        wait_exp,
-                    );
-                    for i in closure_indices {
+                    let mut guides = super::closure::SiblingGuides::default();
+                    for &i in &early_indices {
+                        if let Some(val) = slots[i].as_mut() {
+                            guides.merge(c.peek_sibling_guides_member(val));
+                        }
+                    }
+                    guides.merge(c.collect_sibling_guides([early.map(|(raw, _)| raw)]));
+                    for (i, need) in deferred {
+                        let ctx_exp = guides.expectation_for(need, wait_exp);
                         let guide = effective.map(|(ty, allow)| (elements[i].span, ty, allow));
                         slots[i] = Some(c.with_pick_guide(guide, |c| {
-                            c.check_one_element(&elements[i], closure_exp, outer_target)
+                            c.check_one_element(&elements[i], ctx_exp, outer_target)
                         }));
                     }
                 }

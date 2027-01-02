@@ -1004,3 +1004,86 @@ fn mir_build_should_emit_record_assert_only_in_verify_mode() {
         assert_eq!(count, want, "mode {mode:?}");
     }
 }
+
+// GIVEN a multi-clause `if let` chain with a distinct `else` marker and a recursive enum rewrite
+// WHEN MIR is lowered and built
+// THEN the `else` marker appears once and box reuse keeps `take_apart` and valid certification
+#[test]
+fn let_chain_should_share_else_block_and_preserve_enum_box_reuse() {
+    let src = "\
+enum List {
+    Link(i64, List)
+    Empty
+}
+
+fn check_shared_else(o1: i64?, o2: i64?) -> i64 {
+    if let a = o1 && a > 0 && let b = o2 {
+        a + b
+    } else {
+        987654
+    }
+}
+
+fn bump(l: List) -> List {
+    if let Link(v, rest) = l && v >= 0 {
+        List.Link(v + 1, bump(rest))
+    } else {
+        List.Empty
+    }
+}
+
+fn main() {
+    print(check_shared_else(None, Some(1)))
+    print(check_shared_else(Some(2), Some(3)))
+    match bump(List.Link(1, List.Empty)) {
+        Link(v, _) => print(v)
+        Empty => print(0)
+    }
+}";
+    let program = checked(src);
+    let mir = build(&program);
+    for f in &mir.functions {
+        assert_eq!(super::certify::certify(f), Ok(()), "certify {}", f.name);
+    }
+    let printed = print(&mir, &program);
+    let shared_fn = function(&printed, "check_shared_else");
+    assert_eq!(
+        shared_fn.matches("987654").count(),
+        1,
+        "expected one shared else block:\n{shared_fn}"
+    );
+    let bump_fn = function(&printed, "bump");
+    assert_eq!(
+        bump_fn.matches("take_apart ").count(),
+        1,
+        "expected exact take_apart count in bump:\n{bump_fn}"
+    );
+    assert!(
+        bump_fn.contains(" into [-,") || bump_fn.contains(" into [_,"),
+        "expected box reuse in bump:\n{bump_fn}"
+    );
+}
+
+// GIVEN a 250-link `else if let` chain within `MAX_DEPTH = 256`
+// WHEN it is checked on the compiler stack and lowered on a 64 KiB thread
+// THEN iterative lowering completes without overflowing the small stack
+#[test]
+fn deep_else_if_let_chain_should_lower_iteratively_on_small_stack() {
+    let mut src = String::from("fn f(o: i64?) -> i64 {\n    if let x0 = o { x0 }");
+    for i in 1..=250 {
+        use std::fmt::Write as _;
+        let _ = write!(src, " else if let x{i} = o {{ x{i} }}");
+    }
+    src.push_str(" else { 0 }\n}\nfn main() { print(f(None)) }");
+    let program = crate::on_compiler_stack(|| checked(&src));
+    let flags = super::params::assumed(&program);
+    let handle = std::thread::Builder::new()
+        .stack_size(64 * 1024)
+        .spawn(move || lower(&program, &flags))
+        .expect("spawns 64 KiB stack thread");
+    let mir = handle.join().expect("lowering fits on 64 KiB stack");
+    assert!(
+        mir.functions.iter().any(|f| f.name == "f"),
+        "expected lowered function `f`"
+    );
+}

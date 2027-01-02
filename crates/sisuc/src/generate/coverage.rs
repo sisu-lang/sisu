@@ -2107,10 +2107,11 @@ impl Walk {
         if let [.., last, dead] = &block.stmts[..]
             && let ast::StmtKind::Expr(e) = &dead.kind
             && let ast::ExprKind::If {
-                cond,
+                clauses,
                 then_block,
                 else_block: None,
             } = &e.kind
+            && let [ast::CondClause::Cond(cond)] = clauses.as_slice()
             && matches!(cond.kind, ast::ExprKind::Bool(false))
             && let [copy] = &then_block.stmts[..]
             && copy.to_string() == last.to_string()
@@ -2121,17 +2122,16 @@ impl Walk {
         }
         for (i, stmt) in block.stmts.iter().enumerate() {
             let before = i.checked_sub(1).map(|at| &block.stmts[at]);
-            if let ast::StmtKind::While { cond, body, .. } = &stmt.kind {
-                self.while_bound(before, cond, body);
-            }
-            if let ast::StmtKind::WhileLet {
-                pattern,
-                value,
-                body,
-                ..
-            } = &stmt.kind
-            {
-                self.while_let_bound(before, pattern, value, body);
+            if let ast::StmtKind::While { clauses, body, .. } = &stmt.kind {
+                match clauses.as_slice() {
+                    [ast::CondClause::Cond(cond)] => {
+                        self.while_bound(before, cond, body);
+                    }
+                    [ast::CondClause::Let { pattern, value, .. }] => {
+                        self.while_let_bound(before, pattern, value, body);
+                    }
+                    _ => {}
+                }
             }
             if let ast::StmtKind::Expr(e) = &stmt.kind
                 && let ast::ExprKind::Loop { body, .. } = &e.kind
@@ -2163,9 +2163,7 @@ impl Walk {
     /// branch of the `if` an `else if` folds into it, which that `if` does not see as later.
     fn later_branch(&mut self, else_block: &ast::Block) {
         let block = match alone(else_block).map(|e| &e.kind) {
-            Some(
-                ast::ExprKind::If { then_block, .. } | ast::ExprKind::IfLet { then_block, .. },
-            ) => then_block,
+            Some(ast::ExprKind::If { then_block, .. }) => then_block,
             Some(_) | None => else_block,
         };
         if let Some(e) = alone(block)
@@ -2211,10 +2209,11 @@ impl Walk {
             return;
         }
         if let ast::ExprKind::If {
-            cond,
+            clauses,
             else_block: Some(other),
             ..
         } = &value.kind
+            && let [ast::CondClause::Cond(cond)] = clauses.as_slice()
             && let [none] = &other.stmts[..]
             && matches!(&none.kind, ast::StmtKind::Expr(e) if matches!(e.kind, ast::ExprKind::NoneLit))
         {
@@ -2382,10 +2381,11 @@ impl Walk {
         let guard = body.stmts.first().and_then(|stmt| {
             if let ast::StmtKind::Expr(guard) = &stmt.kind
                 && let ast::ExprKind::If {
-                    cond,
+                    clauses,
                     then_block,
                     else_block: None,
                 } = &guard.kind
+                && let [ast::CondClause::Cond(cond)] = clauses.as_slice()
                 && let ast::ExprKind::Binary {
                     op: ast::BinaryOp::Eq,
                     lhs,
@@ -2857,24 +2857,37 @@ impl Walk {
                 }
             }
             ast::StmtKind::While {
-                label, cond, body, ..
-            } => self.ast_loop("while", label.as_ref(), |walk| {
-                walk.mark("ast::StmtKind::While");
-                walk.ast_expr(cond);
-                walk.ast_block(body);
-            }),
-            ast::StmtKind::WhileLet {
                 label,
-                pattern,
-                value,
+                clauses,
                 body,
                 ..
-            } => self.ast_loop("while let", label.as_ref(), |walk| {
-                walk.mark("ast::StmtKind::WhileLet");
-                walk.ast_pattern(pattern);
-                walk.ast_expr(value);
-                walk.ast_block(body);
-            }),
+            } => {
+                let has_let = clauses
+                    .iter()
+                    .any(|c| matches!(c, ast::CondClause::Let { .. }));
+                let name = if has_let { "while let" } else { "while" };
+                self.ast_loop(name, label.as_ref(), |walk| {
+                    if has_let {
+                        walk.mark("ast::StmtKind::WhileLet");
+                    } else {
+                        walk.mark("ast::StmtKind::While");
+                    }
+                    for clause in clauses {
+                        match clause {
+                            ast::CondClause::Cond(expr) => {
+                                walk.mark("ast::CondClause::Cond");
+                                walk.ast_expr(expr);
+                            }
+                            ast::CondClause::Let { pattern, value, .. } => {
+                                walk.mark("ast::CondClause::Let");
+                                walk.ast_pattern(pattern);
+                                walk.ast_expr(value);
+                            }
+                        }
+                    }
+                    walk.ast_block(body);
+                });
+            }
             ast::StmtKind::For {
                 label,
                 source,
@@ -3117,6 +3130,12 @@ impl Walk {
             }
             ast::ExprKind::SelfValue => self.mark("ast::ExprKind::SelfValue"),
             ast::ExprKind::NoneLit => self.mark("ast::ExprKind::NoneLit"),
+            ast::ExprKind::DotVariant { args, .. } => {
+                self.mark("ast::ExprKind::DotVariant");
+                if let Some((args, _)) = args {
+                    self.ast_args(args);
+                }
+            }
             ast::ExprKind::Field { base, name, safe } => {
                 self.mark("ast::ExprKind::Field");
                 self.mark(&format!("ast::ExprKind::Field.safe = {safe}"));
@@ -3341,11 +3360,18 @@ impl Walk {
                 self.ast_range(range);
             }
             ast::ExprKind::If {
-                cond,
+                clauses,
                 then_block,
                 else_block,
             } => {
-                self.mark("ast::ExprKind::If");
+                let has_let = clauses
+                    .iter()
+                    .any(|c| matches!(c, ast::CondClause::Let { .. }));
+                if has_let {
+                    self.mark("ast::ExprKind::IfLet");
+                } else {
+                    self.mark("ast::ExprKind::If");
+                }
                 let mut pushed_then = Vec::new();
                 if let Some(block) = else_block {
                     self.later_branch(block);
@@ -3356,13 +3382,27 @@ impl Walk {
                     if dependent {
                         self.mark(OPEN_DEPENDENT_IF);
                     }
-                    if matches!(cond.kind, ast::ExprKind::Bool(true)) {
+                    if let [ast::CondClause::Cond(cond)] = clauses.as_slice()
+                        && matches!(cond.kind, ast::ExprKind::Bool(true))
+                    {
                         pushed_then = pushed;
                     }
                 }
-                self.ast_expr(cond);
                 let guards = self.guarded.len();
-                length_guards(cond, &mut self.guarded);
+                for clause in clauses {
+                    match clause {
+                        ast::CondClause::Cond(expr) => {
+                            self.mark("ast::CondClause::Cond");
+                            self.ast_expr(expr);
+                            length_guards(expr, &mut self.guarded);
+                        }
+                        ast::CondClause::Let { pattern, value, .. } => {
+                            self.mark("ast::CondClause::Let");
+                            self.ast_pattern(pattern);
+                            self.ast_expr(value);
+                        }
+                    }
+                }
                 self.ast_block(then_block);
                 self.guarded.truncate(guards);
                 if let Some(block) = else_block {
@@ -3376,22 +3416,12 @@ impl Walk {
                     }
                 }
             }
-            ast::ExprKind::IfLet {
-                pattern,
-                value,
-                then_block,
-                else_block,
+            ast::ExprKind::Is {
+                scrutinee, pattern, ..
             } => {
-                self.mark("ast::ExprKind::IfLet");
-                if let Some(block) = else_block {
-                    self.later_branch(block);
-                }
+                self.mark("ast::ExprKind::Is");
+                self.ast_expr(scrutinee);
                 self.ast_pattern(pattern);
-                self.ast_expr(value);
-                self.ast_block(then_block);
-                if let Some(block) = else_block {
-                    self.ast_block(block);
-                }
             }
             ast::ExprKind::Match {
                 scrutinee, arms, ..
@@ -3901,10 +3931,14 @@ impl Walk {
                         has_match = true;
                     }
                     tir::ExprKind::If {
+                        clauses,
                         then_block,
                         else_block,
                         ..
                     } => {
+                        if clauses.iter().any(|c| c.is_let() && is_mo(c.expr().ty)) {
+                            has_if_let = true;
+                        }
                         let mut sub = Vec::new();
                         then_block.exprs(&mut sub);
                         if let Some(eb) = else_block {
@@ -4770,13 +4804,25 @@ impl Walk {
                 self.tir_expr(rhs, Parent::Other);
             }
             tir::ExprKind::If {
-                cond,
+                clauses,
                 then_block,
                 else_block,
                 ..
             } => {
                 self.mark("tir::ExprKind::If");
-                self.tir_expr(cond, Parent::Other);
+                for clause in clauses {
+                    match clause {
+                        tir::CondClause::Cond { .. } => self.mark("tir::CondClause::Cond"),
+                        tir::CondClause::LetSome { .. } => self.mark("tir::CondClause::LetSome"),
+                        tir::CondClause::LetPattern { .. } => {
+                            self.mark("tir::CondClause::LetPattern");
+                        }
+                    }
+                    if clause.is_let() {
+                        self.some_value(clause.expr());
+                    }
+                    self.tir_expr(clause.expr(), Parent::Other);
+                }
                 self.tir_block(then_block);
                 if let Some(block) = else_block {
                     self.tir_block(block);
@@ -4812,6 +4858,10 @@ impl Walk {
                 if let Some(block) = else_block {
                     self.tir_block(block);
                 }
+            }
+            tir::ExprKind::Is { scrutinee, .. } => {
+                self.mark("tir::ExprKind::Is");
+                self.tir_expr(scrutinee, Parent::Other);
             }
             tir::ExprKind::Match {
                 scrutinee, arms, ..
@@ -10948,13 +10998,18 @@ fn pure_expr(expr: &ast::Expr, env: &PurityEnv<'_>, locals: &FxHashMap<Symbol, b
         | ast::ExprKind::SelfValue
         | ast::ExprKind::Name(_) => true,
         ast::ExprKind::Block(block) => pure_block(block, env, locals),
+        ast::ExprKind::DotVariant { args, .. } => args
+            .as_ref()
+            .is_none_or(|(args, _)| args.iter().all(|a| pure_expr(&a.value, env, locals))),
         ast::ExprKind::If {
-            cond,
+            clauses,
             then_block,
             else_block,
         } => {
-            pure_expr(cond, env, locals)
-                && pure_block(then_block, env, locals)
+            clauses.iter().all(|c| match c {
+                ast::CondClause::Cond(expr) => pure_expr(expr, env, locals),
+                ast::CondClause::Let { .. } => false,
+            }) && pure_block(then_block, env, locals)
                 && else_block
                     .as_ref()
                     .is_none_or(|block| pure_block(block, env, locals))
@@ -11456,12 +11511,22 @@ impl<'f> Lets<'f> {
                 }
             }
             tir::ExprKind::If {
-                cond: scrutinee,
+                clauses,
                 then_block,
                 else_block,
                 ..
+            } => {
+                for clause in clauses {
+                    self.expr(clause.expr());
+                }
+                self.conditionally(|walk| {
+                    walk.block(then_block);
+                    if let Some(block) = else_block {
+                        walk.block(block);
+                    }
+                });
             }
-            | tir::ExprKind::IfSome {
+            tir::ExprKind::IfSome {
                 scrutinee,
                 then_block,
                 else_block,
@@ -11475,6 +11540,7 @@ impl<'f> Lets<'f> {
                     }
                 });
             }
+            tir::ExprKind::Is { scrutinee, .. } => self.expr(scrutinee),
             tir::ExprKind::Match {
                 scrutinee, arms, ..
             } => {
@@ -11621,12 +11687,18 @@ impl<'f> Lets<'f> {
                 self.pure(a, reads) && self.pure(b, reads)
             }
             tir::ExprKind::If {
-                cond: scrutinee,
+                clauses,
                 then_block,
                 else_block,
                 ..
+            } => {
+                clauses.iter().all(|c| self.pure(c.expr(), reads))
+                    && self.pure_block(then_block, reads)
+                    && else_block
+                        .as_ref()
+                        .is_none_or(|block| self.pure_block(block, reads))
             }
-            | tir::ExprKind::IfSome {
+            tir::ExprKind::IfSome {
                 scrutinee,
                 then_block,
                 else_block,
@@ -11638,6 +11710,7 @@ impl<'f> Lets<'f> {
                         .as_ref()
                         .is_none_or(|block| self.pure_block(block, reads))
             }
+            tir::ExprKind::Is { scrutinee, .. } => self.pure(scrutinee, reads),
             tir::ExprKind::Match {
                 scrutinee, arms, ..
             } => {

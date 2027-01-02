@@ -150,7 +150,7 @@ fn f(s: State) -> i64 {
     if let Running(c) = s { c.count } else { 0 }
 }
 === expect tir ===
-"(match s#0 (arm (Running c#1) (block (. c#1 count))) (arm _ (block 0)))"
+"(if (&& (let (Running c#1) s#0)) (block (. c#1 count)) (block 0))"
 === case match_lowers [4] ===
 === source ===
 enum Expr {
@@ -171,7 +171,7 @@ fn f(s: State) {
     }
 }
 === expect tir ===
-"(match s#0 (arm (Running c#1) (block (print (. c#1 count)))) (arm _ (block)))"
+"(if (&& (let (Running c#1) s#0)) (block (print (. c#1 count))))"
 === case match_lowers [5] ===
 === source ===
 enum Expr {
@@ -200,7 +200,7 @@ fn f(start: L) -> i64 {
     total
 }
 === expect tir ===
-"(loop (block (match l#1 (arm (Cons h#3 t#4) (block (= total#2 (+ total#2 h#3)) (= l#1 t#4))) (arm _ (block (break))))))"
+"(loop (block (if (&& (let (Cons h#3 t#4) l#1)) (block (= total#2 (+ total#2 h#3)) (= l#1 t#4)) (block (break)))))"
 === case pattern_names [0] ===
 === source ===
 const Idle = 0

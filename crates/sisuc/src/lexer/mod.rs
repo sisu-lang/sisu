@@ -68,6 +68,7 @@ pub(crate) enum TokenKind {
     /// `type`, which starts an alias and an associated type.
     Type,
     Match,
+    Is,
     NoneKw,
     SelfKw,
     /// `Self`, the type of the declaration around it.
@@ -185,6 +186,7 @@ impl TokenKind {
             TokenKind::Extend => "Extend",
             TokenKind::Type => "Type",
             TokenKind::Match => "Match",
+            TokenKind::Is => "Is",
             TokenKind::NoneKw => "NoneKw",
             TokenKind::SelfKw => "SelfKw",
             TokenKind::SelfType => "SelfType",
@@ -281,6 +283,7 @@ impl TokenKind {
             TokenKind::Extend => "extend",
             TokenKind::Type => "type",
             TokenKind::Match => "match",
+            TokenKind::Is => "is",
             TokenKind::NoneKw => "None",
             TokenKind::SelfKw => "self",
             TokenKind::SelfType => "Self",
@@ -954,6 +957,7 @@ pub(crate) fn is_word(kind: &TokenKind) -> bool {
             | TokenKind::Extend
             | TokenKind::Type
             | TokenKind::Match
+            | TokenKind::Is
             | TokenKind::NoneKw
             | TokenKind::SelfKw
             | TokenKind::SelfType
@@ -2228,6 +2232,7 @@ pub(crate) fn keyword(text: &str) -> Option<TokenKind> {
         "interface" => TokenKind::Interface,
         "extend" => TokenKind::Extend,
         "match" => TokenKind::Match,
+        "is" => TokenKind::Is,
         "None" => TokenKind::NoneKw,
         "self" => TokenKind::SelfKw,
         "Self" => TokenKind::SelfType,
@@ -2430,28 +2435,29 @@ mod tests {
             ident("ask"),
             // `echo` was reserved for `dbg` and is an ordinary name now.
             ident("echo"),
-            // `is` and `weak` are ordinary names since classes went.
-            ident("is"),
+            // `weak` is an ordinary name since classes went; `is` is a keyword.
             ident("weak"),
         ]);
         expected.push(Eof);
         assert_eq!(
             kinds(&format!(
-                "{} matches type_ pubx ask echo is weak",
+                "{} matches type_ pubx ask echo weak",
                 words.join(" ")
             )),
             expected
         );
         // `type` is a keyword since aliases.
         assert_eq!(kinds("type types"), [TokenKind::Type, ident("types"), Eof]);
-        // `enum` and `match` are keywords now.
+        // `enum`, `match` and `is` are keywords now.
         assert_eq!(
-            kinds("enum enums match matches"),
+            kinds("enum enums match matches is is_"),
             [
                 TokenKind::Enum,
                 ident("enums"),
                 TokenKind::Match,
                 ident("matches"),
+                TokenKind::Is,
+                ident("is_"),
                 Eof
             ]
         );
@@ -2561,11 +2567,12 @@ mod tests {
             TokenKind::ShrEq => 89,
             TokenKind::Byte(_) => 90,
             TokenKind::ByteStr(_) => 91,
+            TokenKind::Is => 92,
         }
     }
 
     /// How many kinds `slot` has.
-    const KINDS: usize = 92;
+    const KINDS: usize = 93;
 
     /// The file that the check of `selfhost/lexer.sisu` lexes holds a token of each kind and each
     /// reserved word, so that the check sees every one. The reserved words are listed by hand, as

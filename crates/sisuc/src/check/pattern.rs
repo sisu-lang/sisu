@@ -90,6 +90,8 @@ struct Bound<'a> {
     /// For each `|` whose later alternatives are being checked, innermost last: the locals of
     /// its first alternative, which the later ones bind again.
     alternatives: Vec<Alternatives>,
+    /// Whether this pattern site permits binding new names (`false` for `is` expressions).
+    allow_bindings: bool,
 }
 
 impl Bound<'_> {
@@ -210,15 +212,6 @@ fn written(qualifier: Option<&ast::Ident>, name: &ast::Ident) -> String {
     }
 }
 
-/// An empty block of type `unit`: the `_` arm an `if let` with no `else` lowers to.
-fn empty_block() -> tir::Block {
-    tir::Block {
-        stmts: Vec::new(),
-        value: None,
-        ty: Type::UNIT,
-    }
-}
-
 /// Where the value of `arm` is: its body, or the value of its block (see `value_span`).
 fn arm_value_span(arm: &ast::Arm) -> Span {
     match &arm.body.kind {
@@ -302,31 +295,34 @@ impl Checker<'_> {
         let (blocks, ty) = {
             let binding = self.let_name(span);
             let outer_guide = self.pick_guide(span);
-            let guide_closures =
-                self.should_guide_closure_members(member_exp, arms.iter().map(|arm| &arm.body));
+            let guide_ctx =
+                self.should_guide_contextual_members(member_exp, arms.iter().map(|arm| &arm.body));
             let mut blocks: Vec<CheckedBlock> = if self.ambiguous_methods.is_empty()
                 || matches!(member_exp, Expectation::Required(ty, _) if !self.table.resolve(ty).holds_infer())
             {
-                if guide_closures {
+                if guide_ctx {
                     let mut slots: Vec<Option<CheckedBlock>> =
                         (0..arms.len()).map(|_| None).collect();
-                    let mut closure_indices = Vec::new();
+                    let mut deferred = Vec::new();
                     for (i, arm) in arms.iter().enumerate() {
-                        if self.expr_is_closure_member(&arm.body) {
-                            closure_indices.push(i);
+                        if let Some(need) = self
+                            .contextual_need(&arm.body)
+                            .filter(|&n| !self.has_concrete_contextual_expectation(member_exp, n))
+                        {
+                            deferred.push((i, need));
                         } else {
                             slots[i] = Some(check_arm(self, i, member_exp));
                         }
                     }
-                    let closure_exp = slots
-                        .iter_mut()
-                        .find_map(|slot| {
-                            slot.as_mut()
-                                .and_then(|block| self.peek_closure_block_fn(block))
-                        })
-                        .map_or(member_exp, |ty| Expectation::Required(ty, Origin::None));
-                    for i in closure_indices {
-                        slots[i] = Some(check_arm(self, i, closure_exp));
+                    let mut guides = super::closure::SiblingGuides::default();
+                    for slot in &mut slots {
+                        if let Some(block) = slot.as_mut() {
+                            guides.merge(self.peek_sibling_guides_block(block));
+                        }
+                    }
+                    for (i, need) in deferred {
+                        let ctx_exp = guides.expectation_for(need, member_exp);
+                        slots[i] = Some(check_arm(self, i, ctx_exp));
                     }
                     slots
                         .into_iter()
@@ -349,10 +345,14 @@ impl Checker<'_> {
                     let mut early_indices: Vec<usize> = Vec::new();
                     let mut self_settling: Vec<usize> = Vec::new();
                     let mut pure_waiting: Vec<usize> = Vec::new();
-                    let mut closure_indices: Vec<usize> = Vec::new();
+                    let mut deferred: Vec<(usize, super::closure::ContextualNeed)> = Vec::new();
                     for i in 0..arms.len() {
-                        if guide_closures && c.expr_is_closure_member(&arms[i].body) {
-                            closure_indices.push(i);
+                        if guide_ctx
+                            && let Some(need) = c
+                                .contextual_need(&arms[i].body)
+                                .filter(|&n| !c.has_concrete_contextual_expectation(member_exp, n))
+                        {
+                            deferred.push((i, need));
                             continue;
                         }
                         match c.arm_pick_wait(&form, &arms[i]) {
@@ -405,20 +405,20 @@ impl Checker<'_> {
                         }
                         early_indices.extend(group);
                     }
-                    if !closure_indices.is_empty() {
+                    if !deferred.is_empty() {
                         let early = pick_early(c, &mut slots, &early_indices);
                         let effective = super::branch::effective_pick_guide(early, outer_guide);
-                        let closure_exp = c.closure_member_expectation(
-                            early_indices
-                                .iter()
-                                .filter_map(|&i| slots[i].as_ref().map(super::block_type))
-                                .chain(iter::once(early.map(|(raw, _)| raw))),
-                            wait_exp,
-                        );
-                        for i in closure_indices {
+                        let mut guides = super::closure::SiblingGuides::default();
+                        for &i in &early_indices {
+                            if let Some(block) = slots[i].as_mut() {
+                                guides.merge(c.peek_sibling_guides_block(block));
+                            }
+                        }
+                        guides.merge(c.collect_sibling_guides([early.map(|(raw, _)| raw)]));
+                        for (i, need) in deferred {
+                            let ctx_exp = guides.expectation_for(need, wait_exp);
                             let guide = effective.map(|(ty, allow)| (arm_key(&arms[i]), ty, allow));
-                            slots[i] =
-                                Some(c.with_pick_guide(guide, |c| check_arm(c, i, closure_exp)));
+                            slots[i] = Some(c.with_pick_guide(guide, |c| check_arm(c, i, ctx_exp)));
                         }
                     }
                     slots
@@ -867,7 +867,8 @@ impl Checker<'_> {
                 operand,
             } => {
                 let snapshot = open_at.map(|_| self.table.snapshot());
-                let mut checked = self.pattern_in_scope(pattern, ty, raw_ty, word, arm, mutable);
+                let mut checked =
+                    self.pattern_in_scope(pattern, ty, raw_ty, word, arm, mutable, true);
                 if let (Some(keyword), Some(ty), Some(at), Some(snapshot), Ok(_)) =
                     (keyword, ty, open_at, snapshot, &checked)
                 {
@@ -899,6 +900,8 @@ impl Checker<'_> {
                     self.keep_snapshot(snapshot);
                 }
                 // A `let` with no `else` reports its own error, which needs the same test.
+                // Multi-clause `let`-chains check non-`Result` irrefutability across the whole
+                // chain, but still reject bare or wildcard `Result` bindings per clause.
                 if let (Some(keyword), Some(ty), Ok((pattern, _))) = (keyword, ty, &checked)
                     && !matches!(keyword, Unwrap::Let)
                     && let ty = self.table.default_open(ty)
@@ -909,32 +912,38 @@ impl Checker<'_> {
                         pattern.kind,
                         tir::PatternKind::Bind(_) | tir::PatternKind::Wild
                     );
-                    let plain = if short && let Some((ok, _)) = self.result_args(ty) {
-                        Plain::Result {
-                            ty: self.type_name(ty),
-                            operand,
-                            name: self.source.text(pattern.span).to_string(),
-                            optional: matches!(
-                                self.table.resolve(ok).kind(),
-                                TypeKind::Optional(_)
-                            ),
-                            mutable: mutable.is_some(),
+                    let result_plain = short && self.result_args(ty).is_some();
+                    if result_plain || !matches!(keyword, Unwrap::LetChain { .. }) {
+                        let plain = if short && let Some((ok, _)) = self.result_args(ty) {
+                            Plain::Result {
+                                ty: self.type_name(ty),
+                                operand,
+                                name: self.source.text(pattern.span).to_string(),
+                                optional: matches!(
+                                    self.table.resolve(ok).kind(),
+                                    TypeKind::Optional(_)
+                                ),
+                                mutable: mutable.is_some(),
+                            }
+                        } else if short {
+                            // A name or `_` takes nothing apart, so a plain `let` does the same. A
+                            // bare variant is a name in the `ast` and a variant here.
+                            match else_removal {
+                                Some((span, safe)) => Plain::RemoveElse { span, safe },
+                                None => Plain::Let,
+                            }
+                        } else {
+                            Plain::No
+                        };
+                        let reported = self.error(DiagnosticKind::AlwaysMatches {
+                            keyword,
+                            at: pattern.span,
+                            plain,
+                        });
+                        if matches!(keyword, Unwrap::LetChain { .. }) {
+                            checked = Err(Some(reported));
                         }
-                    } else if short {
-                        // A name or `_` takes nothing apart, so a plain `let` does the same. A
-                        // bare variant is a name in the `ast` and a variant here.
-                        match else_removal {
-                            Some((span, safe)) => Plain::RemoveElse { span, safe },
-                            None => Plain::Let,
-                        }
-                    } else {
-                        Plain::No
-                    };
-                    self.error(DiagnosticKind::AlwaysMatches {
-                        keyword,
-                        at: pattern.span,
-                        plain,
-                    });
+                    }
                 }
                 LetPattern::Match { pattern: checked }
             }
@@ -944,6 +953,21 @@ impl Checker<'_> {
             .and_then(|arm| arm.guard.as_ref())
             .map(|guard| self.expect(guard, Expectation::Required(Type::BOOL, Origin::None)));
         (bound, guard)
+    }
+
+    /// Returns whether a checked `LetPattern` always matches `value`.
+    pub(super) fn pattern_always_matches(&self, value: &LetValue, bound: &LetPattern) -> bool {
+        let (
+            LetValue::Match { ty: Some(ty), .. },
+            LetPattern::Match {
+                pattern: Ok((pat, _)),
+            },
+        ) = (value, bound)
+        else {
+            return false;
+        };
+        let ty = self.table.default_open(*ty);
+        !self.table.is_open_var(ty) && self.always_matches(ty, pat)
     }
 
     /// Whether `pattern`, checked at a position of the enum or optional type `ty`, matches every
@@ -964,9 +988,118 @@ impl Checker<'_> {
         )
     }
 
+    /// Checks an `is` pattern expression, guarding unparenthesized `!x is P` and forbidding
+    /// bindings and irrefutable patterns.
+    pub(super) fn is_expr(
+        &mut self,
+        span: Span,
+        scrutinee: &ast::Expr,
+        pattern: &ast::Pattern,
+    ) -> Checked {
+        let scrut_checked = if let ast::ExprKind::Unary {
+            op: ast::UnaryOp::Not,
+            operand,
+        } = &scrutinee.kind
+            && scrutinee.span.end() == operand.span.end()
+        {
+            let inner = self.value_kept(operand, Use::Scrutinee);
+            let inner_ty = match &inner {
+                Ok(e) => Some(self.resolved(e.ty)),
+                Err(p) => p.ty.map(|t| self.resolved(t)),
+            };
+            if let Some(ty) = inner_ty {
+                if ty == Type::BOOL || self.table.is_open_any(ty) {
+                    if self.table.is_open_any(ty) {
+                        drop(self.table.unify(ty, Type::BOOL));
+                    }
+                    match inner {
+                        Ok(op_expr) => Ok(tir::Expr::new(
+                            tir::ExprKind::Unary {
+                                op: ast::UnaryOp::Not,
+                                operand: Box::new(op_expr),
+                            },
+                            Type::BOOL,
+                            scrutinee.span,
+                        )),
+                        Err(p) => Err(p),
+                    }
+                } else {
+                    let reported = self.error(DiagnosticKind::Mismatch {
+                        want: Expected::Types(vec!["bool".to_string()]),
+                        got: self.type_name(self.table.default_open(ty)),
+                        at: operand.span,
+                        origin: Some(MismatchOrigin::NegatedIs {
+                            open: Span::new(operand.span.start(), operand.span.start()),
+                            close: Span::new(pattern.span.end(), pattern.span.end()),
+                        }),
+                        fix: None,
+                        conversion: false,
+                        layers: false,
+                        same_iterator_name: false,
+                    });
+                    return Err(Poisoned::typed(Type::BOOL, reported));
+                }
+            } else {
+                match inner {
+                    Ok(_) => unreachable!("checked ok value always has a type"),
+                    Err(p) => return Err(Poisoned::typed(Type::BOOL, p.reported)),
+                }
+            }
+        } else {
+            self.value_kept(scrutinee, Use::Scrutinee)
+        };
+        let scrut_expr = match scrut_checked {
+            Ok(e) => e,
+            Err(p) => return Err(Poisoned::typed(Type::BOOL, p.reported)),
+        };
+        let scrut_ty = self.resolved(scrut_expr.ty);
+        let open = self.table.is_open_var(scrut_ty) && !self.table.is_open_float(scrut_ty);
+        if !matchable(scrut_ty) && !open {
+            let reported = self.error(DiagnosticKind::CannotMatch {
+                ty: self.type_name(self.table.default_open(scrut_ty)),
+                at: scrutinee.span,
+            });
+            return Err(Poisoned::typed(Type::BOOL, reported));
+        }
+        let tir_pattern = match self.pattern_in_scope(
+            pattern,
+            Some(scrut_ty),
+            Some(scrut_expr.ty),
+            "is",
+            None,
+            None,
+            false,
+        ) {
+            Ok((pat, _)) => pat,
+            Err(Some(reported)) => return Err(Poisoned::typed(Type::BOOL, reported)),
+            Err(None) => unreachable!("`is_expr` always passes `Some(scrut_ty)`"),
+        };
+        let resolved_ty = self.table.default_open(self.resolved(scrut_expr.ty));
+        if !self.table.is_open_var(resolved_ty) && self.always_matches(resolved_ty, &tir_pattern) {
+            let reported = self.error(DiagnosticKind::AlwaysMatches {
+                keyword: Unwrap::Is,
+                at: pattern.span,
+                plain: Plain::No,
+            });
+            return Err(Poisoned::typed(Type::BOOL, reported));
+        }
+        Ok(tir::Expr::new(
+            tir::ExprKind::Is {
+                scrutinee: Box::new(scrut_expr),
+                pattern: Box::new(tir_pattern),
+            },
+            Type::BOOL,
+            span,
+        ))
+    }
+
     /// `pattern` at a position of type `ty` (`None` is `Error`), its names declared in the
     /// innermost scope as `keyword` binds them; `arm` is the `match` arm it starts, if any.
     /// When it failed, the token of its own error, or `None` at an `Error` position.
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "forwards site metadata including allow_bindings without an extra wrapper struct"
+    )]
     fn pattern_in_scope(
         &mut self,
         pattern: &ast::Pattern,
@@ -975,6 +1108,7 @@ impl Checker<'_> {
         keyword: &'static str,
         arm: Option<&ast::Arm>,
         mutable: Option<Span>,
+        allow_bindings: bool,
     ) -> Result<(tir::Pattern, Vec<tir::LocalId>), Option<Reported>> {
         let mut bound = Bound {
             top: pattern.span,
@@ -985,6 +1119,7 @@ impl Checker<'_> {
             order: Vec::new(),
             locals: Vec::new(),
             alternatives: Vec::new(),
+            allow_bindings,
         };
         // An `Error` position matches anything; its own error is reported.
         let Some(ty) = ty else {
@@ -1483,6 +1618,10 @@ impl Checker<'_> {
     /// The name pattern `name` at a position of type `ty`: a variant of `ty`'s enum, else a
     /// binding, unless it is a constant or an upper-case name, which `ty` has no variant of. Such
     /// a name that is poisoned gives no error and hides any outer local of that name.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "handles variant lookup, binding rejection in `is`, and upper-case diagnostics in one flow"
+    )]
     fn name_pattern(
         &mut self,
         name: &ast::Ident,
@@ -1509,6 +1648,29 @@ impl Checker<'_> {
                 payload: true,
                 held: false,
                 at: name.span,
+            }));
+        }
+        if !bound.allow_bindings {
+            let suggest_enum = enum_id.or_else(|| {
+                if let TypeKind::Optional(inner) = ty.kind()
+                    && let TypeKind::Enum(id, _) = self.resolved(inner).kind()
+                {
+                    Some(id.0)
+                } else {
+                    None
+                }
+            });
+            let hint = suggest_enum.and_then(|id| {
+                let variants = self.enums[id]
+                    .variants
+                    .iter()
+                    .map(|v| (v.name.name.as_str(), Definition::Variant));
+                suggestion(text, variants)
+            });
+            return Err(self.error(DiagnosticKind::BindingInIs {
+                name: text.to_string(),
+                at: name.span,
+                suggestion: hint,
             }));
         }
         let answer = self.meaning(name.name, names::Site::new(Position::Pattern, false));
@@ -2160,6 +2322,7 @@ impl Checker<'_> {
                 order: Vec::new(),
                 locals: Vec::new(),
                 alternatives: Vec::new(),
+                allow_bindings: true,
             };
             for (i, field) in fields.iter().enumerate() {
                 if let Some(decl_ty) = c.enums[enum_id.0].variants[variant].fields[i]
@@ -2295,6 +2458,9 @@ impl Checker<'_> {
     /// report nothing more. An upper-case name is taken for a variant and binds nothing. A
     /// poisoned one, or a poisoned constant, hides any outer local of that name.
     fn poison(&mut self, p: &ast::Pattern, keyword: &'static str, bound: &mut Bound<'_>) {
+        if !bound.allow_bindings {
+            return;
+        }
         match &p.kind {
             ast::PatternKind::Name(name)
                 if (self.names.constant(name.name).is_some()
@@ -2321,55 +2487,6 @@ impl Checker<'_> {
                 }
             }
             _ => {}
-        }
-    }
-
-    /// `if let pattern = value`'s lowering on an enum, given its checked parts: a `match` of
-    /// `pattern => then` and `_ => else`, or of `_ => {}` when there is no `else`.
-    pub(super) fn if_let_match(
-        &mut self,
-        scrutinee: tir::Expr,
-        (pattern, bindings): (tir::Pattern, Vec<tir::LocalId>),
-        then_block: tir::Block,
-        else_block: Option<tir::Block>,
-        cover: Option<Box<tir::BranchCover>>,
-    ) -> tir::ExprKind {
-        let span = pattern.span;
-        let other = tir::Pattern {
-            kind: tir::PatternKind::Wild,
-            span,
-        };
-        tir::ExprKind::Match {
-            temp: self.fresh(scrutinee.ty),
-            scrutinee: Box::new(scrutinee),
-            arms: vec![
-                tir::Arm {
-                    pattern,
-                    bindings,
-                    guard: None,
-                    body: then_block,
-                    reachable: true,
-                    made: false,
-                    cover_arm: None,
-                    cover_guard_false: None,
-                    cover_span: None,
-                    cover_guard_if: None,
-                },
-                tir::Arm {
-                    pattern: other,
-                    bindings: Vec::new(),
-                    guard: None,
-                    made: else_block.is_none(),
-                    body: else_block.unwrap_or_else(empty_block),
-                    reachable: true,
-                    cover_arm: None,
-                    cover_guard_false: None,
-                    cover_span: None,
-                    cover_guard_if: None,
-                },
-            ],
-            cover,
-            cover_header: None,
         }
     }
 }

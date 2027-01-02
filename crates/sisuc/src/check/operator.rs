@@ -362,10 +362,6 @@ impl Checker<'_> {
             ExprKind::If {
                 else_block: Some(_),
                 ..
-            }
-            | ExprKind::IfLet {
-                else_block: Some(_),
-                ..
             } => Some((JoinForm::If, self.source.head(e.span, "if".len()))),
             ExprKind::Match { .. } => {
                 Some((JoinForm::Match, self.source.head(e.span, "match".len())))
@@ -2008,45 +2004,69 @@ impl Checker<'_> {
         let sides = [lhs, rhs];
         // Each side is checked once, as a member: a call that cannot infer its parameter there
         // stays open, and the join of the two sides gives it the type of the other. A side that
-        // waits for a type to pick its method is checked last (see `beside_side`).
-        let mut values = self.ranked(|c| {
-            let lhs_wait = c.pick_wait(lhs);
-            let (late, last_wait) = if lhs_wait == PickWait::Ready {
-                (false, None)
-            } else {
-                let rhs_wait = c.pick_wait(rhs);
-                if rhs_wait < lhs_wait {
-                    (true, Some(lhs_wait))
-                } else {
-                    (false, Some(rhs_wait))
-                }
-            };
+        // waits for a contextual `.Variant` or a type to pick its method is checked last.
+        let lhs_need = self
+            .contextual_need(lhs)
+            .filter(|&n| n != super::closure::ContextualNeed::Fn);
+        let rhs_need = self
+            .contextual_need(rhs)
+            .filter(|&n| n != super::closure::ContextualNeed::Fn);
+        let variant_side = match (lhs_need, rhs_need) {
+            (Some(need), None) => Some((true, need)),
+            (None, Some(need)) => Some((false, need)),
+            _ => None,
+        };
+        let mut values = if let Some((late, need)) = variant_side {
             let (early, last) = if late { (rhs, lhs) } else { (lhs, rhs) };
-            let mut first = c.value(early, Expectation::Member);
-            let last_wait = last_wait.unwrap_or_else(|| c.pick_wait(last));
-            let second = if last_wait == PickWait::Ready {
-                let expected = c.beside_closed(last, type_of(&first));
-                c.value(last, expected)
-            } else {
-                let mut member = [JoinMember {
-                    value: &mut first,
-                    at: Place::Whole,
-                    label: early.span,
-                }];
-                let closed = c
-                    .pick_type_from_members(&mut member)
-                    .and_then(|(_, closed)| closed);
-                c.with_pick_guide(
-                    closed.map(|ty| (last.span, ty, super::PickMode::AllowOptional)),
-                    |c| c.value(last, Expectation::Member),
-                )
-            };
+            let mut first = self.value(early, Expectation::Member);
+            let guides = self.peek_sibling_guides_member(&mut first);
+            let last_exp = guides.expectation_for(need, Expectation::Member);
+            let second = self.value(last, last_exp);
             if late {
                 [second, first]
             } else {
                 [first, second]
             }
-        });
+        } else {
+            self.ranked(|c| {
+                let lhs_wait = c.pick_wait(lhs);
+                let (late, last_wait) = if lhs_wait == PickWait::Ready {
+                    (false, None)
+                } else {
+                    let rhs_wait = c.pick_wait(rhs);
+                    if rhs_wait < lhs_wait {
+                        (true, Some(lhs_wait))
+                    } else {
+                        (false, Some(rhs_wait))
+                    }
+                };
+                let (early, last) = if late { (rhs, lhs) } else { (lhs, rhs) };
+                let mut first = c.value(early, Expectation::Member);
+                let last_wait = last_wait.unwrap_or_else(|| c.pick_wait(last));
+                let second = if last_wait == PickWait::Ready {
+                    let expected = c.beside_closed(last, type_of(&first));
+                    c.value(last, expected)
+                } else {
+                    let mut member = [JoinMember {
+                        value: &mut first,
+                        at: Place::Whole,
+                        label: early.span,
+                    }];
+                    let closed = c
+                        .pick_type_from_members(&mut member)
+                        .and_then(|(_, closed)| closed);
+                    c.with_pick_guide(
+                        closed.map(|ty| (last.span, ty, super::PickMode::AllowOptional)),
+                        |c| c.value(last, Expectation::Member),
+                    )
+                };
+                if late {
+                    [second, first]
+                } else {
+                    [first, second]
+                }
+            })
+        };
         if values.iter().find_map(untyped).is_none() {
             if values
                 .iter()
@@ -2503,51 +2523,70 @@ impl Checker<'_> {
         // In a failed context too the default is a member: the join is silent (ADR 0049).
         // A context of another type blames the left side, which the open literal of the default
         // joins: the literal takes the payload's type only when the context agrees.
-        let mut other = self.ranked(|c| {
-            if c.waits_for_pick(rhs) {
-                let agreed = expected.ty().is_none_or(|ty| {
-                    ty == payload || super::payload(ty) == payload || payload.holds_infer()
-                });
-                let guide = if agreed {
-                    if payload.holds_infer() {
-                        c.coalesce_outer_guide(span, expected)
-                            .map(|(ty, mode)| {
-                                let mode = if c.table.is_open_any(payload)
-                                    && mode == super::PickMode::PreferOptional
-                                {
-                                    super::PickMode::PreferOptional
-                                } else {
-                                    super::PickMode::AllowOptional
-                                };
-                                (ty, mode)
-                            })
-                            .or_else(|| {
-                                let closed = c.table.default_open(payload);
-                                (!closed.holds_infer())
-                                    .then_some((closed, super::PickMode::AllowOptional))
-                            })
-                    } else {
-                        let closed = c.table.default_open(payload);
-                        (!closed.holds_infer()).then_some((closed, super::PickMode::AllowOptional))
-                    }
-                } else {
-                    None
-                };
-                c.with_pick_guide(guide.map(|(ty, mode)| (rhs.span, ty, mode)), |c| {
-                    c.fallback(rhs, Expectation::Member)
-                })
+        let rhs_need = self
+            .contextual_need(rhs)
+            .filter(|&n| n != super::closure::ContextualNeed::Fn);
+        let lhs_ty = lhs_type.expect("checked optional left side should have a type");
+        let mut other = if let Some(need) = rhs_need {
+            let inner = self.table.resolve(payload);
+            let rhs_exp = if matches!(inner.kind(), TypeKind::Optional(_)) {
+                Expectation::Required(inner, Origin::None)
+            } else if self.table.is_open_any(inner) {
+                self.coalesce_open_expected(expected)
+            } else if need == super::closure::ContextualNeed::OptionVariant {
+                Expectation::Required(lhs_ty, Origin::None)
             } else {
-                let inner = if expected
-                    .ty()
-                    .is_none_or(|ty| ty == payload || super::payload(ty) == payload)
-                {
-                    c.beside_closed(rhs, Some(payload))
+                Expectation::Required(inner, Origin::None)
+            };
+            self.fallback(rhs, rhs_exp)
+        } else {
+            self.ranked(|c| {
+                if c.waits_for_pick(rhs) {
+                    let agreed = expected.ty().is_none_or(|ty| {
+                        ty == payload || super::payload(ty) == payload || payload.holds_infer()
+                    });
+                    let guide = if agreed {
+                        if payload.holds_infer() {
+                            c.coalesce_outer_guide(span, expected)
+                                .map(|(ty, mode)| {
+                                    let mode = if c.table.is_open_any(payload)
+                                        && mode == super::PickMode::PreferOptional
+                                    {
+                                        super::PickMode::PreferOptional
+                                    } else {
+                                        super::PickMode::AllowOptional
+                                    };
+                                    (ty, mode)
+                                })
+                                .or_else(|| {
+                                    let closed = c.table.default_open(payload);
+                                    (!closed.holds_infer())
+                                        .then_some((closed, super::PickMode::AllowOptional))
+                                })
+                        } else {
+                            let closed = c.table.default_open(payload);
+                            (!closed.holds_infer())
+                                .then_some((closed, super::PickMode::AllowOptional))
+                        }
+                    } else {
+                        None
+                    };
+                    c.with_pick_guide(guide.map(|(ty, mode)| (rhs.span, ty, mode)), |c| {
+                        c.fallback(rhs, Expectation::Member)
+                    })
                 } else {
-                    Expectation::Member
-                };
-                c.fallback(rhs, inner)
-            }
-        });
+                    let inner = if expected
+                        .ty()
+                        .is_none_or(|ty| ty == payload || super::payload(ty) == payload)
+                    {
+                        c.beside_closed(rhs, Some(payload))
+                    } else {
+                        Expectation::Member
+                    };
+                    c.fallback(rhs, inner)
+                }
+            })
+        };
         // A failed default whose type is a nested join's variable lost the values that give it
         // its type: it has none.
         if let Err(failed) = &mut other
@@ -2633,6 +2672,22 @@ impl Checker<'_> {
         other.and_then(|e| self.lift(e, want))
     }
 
+    /// Forwards an outer enum or optional expectation to a contextual `??` fallback when the
+    /// left side's payload is still open.
+    fn coalesce_open_expected(&self, expected: Expectation) -> Expectation {
+        match expected {
+            Expectation::Required(want, origin) => {
+                let want_res = self.table.resolve(want);
+                if matches!(want_res.kind(), TypeKind::Enum(..) | TypeKind::Optional(_)) {
+                    Expectation::Required(want_res, origin)
+                } else {
+                    Expectation::Member
+                }
+            }
+            _ => Expectation::Member,
+        }
+    }
+
     /// `lhs ?? rhs` where `lhs` is a result with success type `ok` and error type `err`: the
     /// success, or `rhs` on a failure. `rhs` is a value of `ok` (with one-layer optional lift for
     /// `T? | E`) or `never`, and runs only on failure. When `ok` is open (`Err("x") ?? 0`),
@@ -2668,7 +2723,15 @@ impl Checker<'_> {
                 Ok(_) => Ok(local(bind, ok, lhs.span)),
                 Err(failed) => Err(Poisoned::typed(ok, failed.reported())),
             };
-            let mut other = self.fallback(rhs, Expectation::Member);
+            let rhs_exp = if self
+                .contextual_need(rhs)
+                .is_some_and(|n| n != super::closure::ContextualNeed::Fn)
+            {
+                self.coalesce_open_expected(expected)
+            } else {
+                Expectation::Member
+            };
+            let mut other = self.fallback(rhs, rhs_exp);
             let heading = Heading {
                 head,
                 whole: span,
@@ -4077,6 +4140,7 @@ impl Checker<'_> {
             | tir::ExprKind::If { .. }
             | tir::ExprKind::IfSome { .. }
             | tir::ExprKind::Match { .. }
+            | tir::ExprKind::Is { .. }
             | tir::ExprKind::Loop { .. }
             | tir::ExprKind::Break { .. }
             | tir::ExprKind::Continue { .. }

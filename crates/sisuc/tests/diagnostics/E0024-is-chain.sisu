@@ -1,0 +1,8 @@
+// GIVEN an equality comparison chained directly into an `is` expression
+// WHEN the compiler parses the program
+// THEN it reports E0024 on `is` and advises parentheses
+fn main() {
+    let a = 1
+    let b = 1
+    print(a == b is true)
+}

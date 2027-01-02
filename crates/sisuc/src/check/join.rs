@@ -3844,6 +3844,7 @@ impl Checker<'_> {
             ExprKind::If { .. }
             | ExprKind::IfSome { .. }
             | ExprKind::Match { .. }
+            | ExprKind::Is { .. }
             | ExprKind::Loop { stashed: true, .. }
             | ExprKind::Int(_)
             | ExprKind::Float(_)
@@ -4293,6 +4294,7 @@ pub(super) fn value_positions(e: &mut tir::Expr, f: &mut dyn FnMut(&mut tir::Exp
         ExprKind::If { .. }
         | ExprKind::IfSome { .. }
         | ExprKind::Match { .. }
+        | ExprKind::Is { .. }
         | ExprKind::Loop { stashed: true, .. }
         | ExprKind::Int(_)
         | ExprKind::Float(_)
@@ -4595,7 +4597,10 @@ mod tests {
     /// `if true { then } else { other }`, of the type `ty`.
     pub(super) fn if_else(then: tir::Expr, other: tir::Expr, ty: Type, n: usize) -> tir::Expr {
         let kind = ExprKind::If {
-            cond: Box::new(tir::Expr::new(ExprKind::Bool(true), Type::BOOL, at(n))),
+            clauses: vec![tir::CondClause::Cond {
+                expr: tir::Expr::new(ExprKind::Bool(true), Type::BOOL, at(n)),
+                cover: None,
+            }],
             then_block: block(then),
             else_block: Some(Box::new(block(other))),
             cover: None,
@@ -4616,7 +4621,10 @@ mod tests {
             ty: Type::UNIT,
         };
         let kind = ExprKind::If {
-            cond: Box::new(tir::Expr::new(ExprKind::Bool(true), Type::BOOL, at(n))),
+            clauses: vec![tir::CondClause::Cond {
+                expr: tir::Expr::new(ExprKind::Bool(true), Type::BOOL, at(n)),
+                cover: None,
+            }],
             then_block,
             else_block: None,
             cover: None,

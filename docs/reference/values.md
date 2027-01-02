@@ -106,7 +106,7 @@ An array, a string or a boxed value is not copied when the program binds it, pas
 
 ## Equality
 
-`a == b` tells whether two values are equal ([Equality](operators.md#equality)). Sisu has no object identity and no `is`.
+`a == b` tells whether two values are equal ([Equality](operators.md#equality)). Sisu has no object identity. The `is` operator tests a value against a [pattern](operators.md#pattern-test-is).
 
 ```sisu
 struct Sauna {

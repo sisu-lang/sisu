@@ -42,13 +42,32 @@ fn digits_after_a_field_dot_should_not_be_a_name() {
     }
 }
 
+#[test]
+fn dot_variant_should_preserve_float_error_and_line_continuation() {
+    // GIVEN a leading-dot float and a statement followed by a line-initial `.len()`
+    // WHEN the parser parses both programs
+    // THEN `.5` still reports `FloatNeedsDigits` and `.len()` continues the previous statement
+    let float_d = parse_diagnostic("fn main() {\n    let _ = .5\n}");
+    assert_eq!(float_d.code(), Code::FloatNeedsDigits);
+
+    let file = parse_ok("fn main() {\n    let xs = [1, 2]\n    .len()\n}");
+    let Item::Function(f) = &file.items[0] else {
+        panic!("expected function");
+    };
+    assert_eq!(f.body.stmts.len(), 1);
+    let StmtKind::Let { init, .. } = &f.body.stmts[0].kind else {
+        panic!("expected let");
+    };
+    assert!(matches!(init.kind, ExprKind::MethodCall { .. }));
+}
+
 /// Anything else after a leading `.` is an expression that is missing.
 #[test]
 fn leading_dot_without_decimal_integer_should_not_be_a_float() {
     for src in [
         "fn main() {\n    let x = . 5\n}",
         "fn main() {\n    let x = .0x5\n}",
-        "fn main() {\n    let x = .x\n}",
+        "fn main() {\n    let x = .+\n}",
     ] {
         assert_eq!(parse_err(src), (Code::Expected, 2, 13), "{src}");
     }
@@ -1630,4 +1649,75 @@ fn closure_expr_should_pass_check_without_stage_two_gate() {
     let (program, ds) = crate::front_end::front_end(src);
     assert!(program.is_some(), "{ds:?}");
     assert!(ds.is_empty(), "{ds:?}");
+}
+
+// GIVEN `if` headers using `is` with a body brace, a nested braced pattern, and an open range
+// WHEN the parser parses each program
+// THEN the body brace stays the `if` body, the nested braced pattern reports E0123,
+// and the open range reports E0011
+#[test]
+fn if_is_header_should_keep_body_brace_and_reject_nested_braced_pattern() {
+    let ok_src =
+        "enum S { Idle; Busy }\nfn main() {\n    let s = S.Idle\n    if s is Idle { print(1) }\n}";
+    let parsed_ok = parsed(ok_src);
+    assert!(
+        parsed_ok.diagnostics.is_empty(),
+        "{:?}",
+        parsed_ok.diagnostics
+    );
+
+    let nested_src = "enum S { Idle; Busy }\nfn main() {\n    let s = S.Idle\n    if s is Some(Rect { w, h }) { print(1) }\n}";
+    let nested_diag = parse_diagnostic(nested_src);
+    assert_eq!(nested_diag.code(), Code::PatternForm);
+
+    let range_src = "fn main() {\n    let x = 1\n    if x is 0.. { }\n}";
+    let range_diag = parse_diagnostic(range_src);
+    assert_eq!(range_diag.code(), Code::Expected);
+}
+
+#[test]
+fn is_and_let_chain_parser_should_handle_parenthesized_compare_power_and_or() {
+    let paren_cmp = parsed("fn main() { let _ = (1 < 2) is true }");
+    assert!(
+        paren_cmp.diagnostics.is_empty(),
+        "{:?}",
+        paren_cmp.diagnostics
+    );
+
+    let power_after_is = parsed("fn main() { let _ = 1 is 1 ** 2 }");
+    assert!(
+        power_after_is
+            .diagnostics
+            .iter()
+            .any(|d| d.code() == Code::Expected),
+        "{:?}",
+        power_after_is.diagnostics
+    );
+
+    let or_then_let = parse_diagnostic("fn main() { if true || let a = None {} }");
+    assert_eq!(or_then_let.code(), Code::LetChainOr);
+
+    let or_plain = parsed("fn main() { if true || false {} }");
+    assert!(
+        or_plain.diagnostics.is_empty(),
+        "{:?}",
+        or_plain.diagnostics
+    );
+
+    let and_flatten = parsed("fn main() { if true && false && let a = None {} }");
+    assert!(
+        and_flatten.diagnostics.is_empty(),
+        "{:?}",
+        and_flatten.diagnostics
+    );
+
+    let dot_at_zero = parsed(".A");
+    assert!(
+        dot_at_zero
+            .diagnostics
+            .iter()
+            .any(|d| d.code() == Code::Expected),
+        "{:?}",
+        dot_at_zero.diagnostics
+    );
 }

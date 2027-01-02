@@ -104,7 +104,7 @@
 
   // Highlighting. Write code as plain escaped text in <pre data-lang="sisu|sh|out|json">.
   const esc = s => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
-  const KW = 'fn|let|mut|var|const|if|else|while|for|loop|in|return|break|continue|struct|enum|interface|extend|type|any|pub|import|match|self|true|false|None|todo|fail|move';
+  const KW = 'fn|let|mut|var|const|if|else|while|for|loop|in|return|break|continue|struct|enum|interface|extend|type|any|pub|import|match|is|self|true|false|None|todo|fail|move';
   const sisuTokRe = new RegExp(`(@[a-z_]\\w*)|\\b(${KW})\\b|\\b([A-Z]\\w*|string|[iu](?:8|16|32|64)|f32|f64|bool|char|unit|never)\\b|\\b(0x[\\da-fA-F_]+|0b[01_]+|0o[0-7_]+|\\d[\\d_]*(?:\\.\\d[\\d_]*)?(?:[eE][+-]?\\d[\\d_]*)?)\\b`, 'g');
   // `{{` and `}}` are escaped braces: they are two characters, and an inserted value is longer.
   const hlStr = s => `<span class="st">${esc(s).replace(/\{\{|\}\}|\{[^{}]+\}/g, m => m.length > 2 ? `<span class="in">${m}</span>` : m)}</span>`;

@@ -1,0 +1,94 @@
+// GIVEN a move-only struct `Res` with a counted string and enum `Pair`
+// WHEN `let`-chains conditionally move, commit and fail later, fail own `LetPattern`, use `|` patterns, or discard
+// THEN all valid cases run clean under ASan, `--rc-checks`, and Valgrind with zero leaks
+
+struct Res: NoCopy {
+    label: string
+}
+
+enum Pair {
+    Both(Res, Res)
+    One(Res)
+}
+
+enum Alt {
+    A(Res)
+    B(Res)
+}
+
+fn make_res(tag: string, seed: string) -> Res {
+    Res(label: tag + "-" + seed)
+}
+
+fn make_both(seed: string) -> Pair {
+    Pair.Both(make_res("l", seed), make_res("r", seed))
+}
+
+fn make_one(seed: string) -> Pair {
+    Pair.One(make_res("o", seed))
+}
+
+fn make_alt(first: bool, seed: string) -> Alt {
+    if first {
+        Alt.A(make_res("a", seed))
+    } else {
+        Alt.B(make_res("b", seed))
+    }
+}
+
+fn consume(r: Res) -> string {
+    r.label
+}
+
+fn conditional_move(cond: bool, seed: string) -> string {
+    let opt: Res? = Some(make_res("m", seed))
+    if cond && let Some(r) = move opt {
+        consume(move r)
+    } else {
+        "kept"
+    }
+}
+
+fn main() {
+    let seed = read_line() ?? "ok"
+
+    // Conditional move in a later clause (both taken and untaken paths).
+    print(conditional_move(true, seed)) // m-ok
+    print(conditional_move(false, seed)) // kept
+
+    // Owned `NoCopy` scrutinee commits clause 0 and fails clause 1.
+    if let Both(a, _) = make_both(seed) && false {
+        print(a.label)
+    } else {
+        print("dropped-after-commit") // dropped-after-commit
+    }
+
+    // Owned `NoCopy` scrutinee fails its own `LetPattern` clause at clause 0 and clause 1.
+    if let Both(a, _) = make_one(seed) && true {
+        print(a.label)
+    } else {
+        print("own-fail-0") // own-fail-0
+    }
+    if let x = Some(1) && let Both(a, _) = make_one(seed) {
+        print("{x}:{a.label}")
+    } else {
+        print("own-fail-1") // own-fail-1
+    }
+
+    // Owned `NoCopy` or-pattern inside a `let`-chain.
+    if let A(x) | B(x) = make_alt(true, seed) && x.label.len() > 0 {
+        print(x.label) // a-ok
+    }
+    if let A(x) | B(x) = make_alt(false, seed) && x.label.len() > 0 {
+        print(x.label) // b-ok
+    }
+
+    // Discarded `NoCopy` `if let` chain (no `else`).
+    if let A(x) | B(x) = make_alt(true, seed) && seed.len() > 0 {
+        consume(move x)
+    }
+    if let Both(a, _) = make_both(seed) && seed.len() == 0 {
+        print(a.label)
+    }
+    print("done") // done
+}

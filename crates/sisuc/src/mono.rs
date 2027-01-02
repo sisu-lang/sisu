@@ -2408,12 +2408,20 @@ impl Mono {
                 }
             }
             K::If {
-                cond: first,
+                clauses,
                 then_block,
                 else_block,
                 ..
+            } => {
+                for clause in clauses {
+                    self.expr(clause.expr_mut(), args);
+                }
+                self.block(then_block, args);
+                if let Some(block) = else_block {
+                    self.block(block, args);
+                }
             }
-            | K::IfSome {
+            K::IfSome {
                 scrutinee: first,
                 then_block,
                 else_block,
@@ -2425,6 +2433,7 @@ impl Mono {
                     self.block(block, args);
                 }
             }
+            K::Is { scrutinee, .. } => self.expr(scrutinee, args),
             K::Match {
                 scrutinee, arms, ..
             } => {
@@ -3565,7 +3574,10 @@ mod tests {
             (
                 "then",
                 ExprKind::If {
-                    cond: cond(),
+                    clauses: vec![crate::tir::CondClause::Cond {
+                        expr: *cond(),
+                        cover: None,
+                    }],
                     then_block: block(param),
                     else_block: Some(Box::new(block(Type::I64))),
                     cover: None,
@@ -3574,7 +3586,10 @@ mod tests {
             (
                 "else",
                 ExprKind::If {
-                    cond: cond(),
+                    clauses: vec![crate::tir::CondClause::Cond {
+                        expr: *cond(),
+                        cover: None,
+                    }],
                     then_block: block(Type::I64),
                     else_block: Some(Box::new(block(param))),
                     cover: None,

@@ -1,6 +1,7 @@
 # Enums are values named through their enum
 
-Status: accepted, 2026-10-15. Milestone 7 builds it. It builds on
+Status: accepted, 2026-10-15. Milestone 7 builds it. Amended 2027-01-01 to
+allow contextual `.Variant` expressions (not in patterns). It builds on
 [ADR 0005](0005-reference-counting.md)'s reference counts, and it is the
 enum half of [ADR 0011](0011-let-mut-marks-what-can-change.md)'s
 self-containment rule. Changed in part by
@@ -73,11 +74,22 @@ variants, and a `match` must cover all of them.
   alternatives through backtracking choice points. Code size stays linear in
   the pattern without a decision tree, and no later milestone before closures
   needs a `mir`.
-- **A later `.Variant` short form is for expressions only.** A line that
-  starts with `.` continues the previous one (ADR 0001), so inside an arm
-  list a `.count` line after `Running(c) => c` is valid milestone 7 code. A
-  pattern never starts with `.`, and no arm line ever does, so adding the
-  short form breaks no program.
+- **Contextual `.Variant` expressions (added 2027-01-01).** In expressions
+  with an expected enum type `E`, `.Variant` and `.Variant(args)` build
+  `E.Variant` without repeating `E`. On `T?`, `.Some(x)` and `.None` build
+  `Option.Some(x)` and `Option.None`. On `E?`, `.Variant` peels one optional
+  layer and wraps `E.Variant` in `Some`; `E??` does not wrap twice. Sibling
+  guidance supplies the type across `==`, `!=`, `if`, `match`, array
+  literals, and generic call arguments in any order; for `??`, the left side
+  guides the right side
+  ([ADR 0052](0052-a-join-takes-the-type-of-one-of-its-members.md)).
+  `.Variant` does not unwrap `Result` (`T | E`); write `.Ok(.Variant)` or
+  `Enum.Variant`. Written
+  type arguments on `.Variant`, untyped uses, non-enum targets, and
+  unannotated `loop` `break`s report `E0212`. A line that starts with `.`
+  still continues the previous line ([ADR 0001](0001-newline-terminated-statements.md)),
+  so write `E.V` there. Patterns stay dot-free; a leading `.` in a pattern
+  reports `E0123`.
 - **`if let` on `T?` is an implicit `Some`.** `if let x = opt` binds the
   payload, as today; in milestone 7 only a binding or `_` may stand there.
   Milestone 8 settles the rule, at any position of optional type: `Some(p)`

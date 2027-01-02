@@ -1,0 +1,14 @@
+error[E0212]: cannot infer an enum type for `.Ident`
+  --> E0212.sisu:10:13
+   |
+10 |     let k = .Ident
+   |             ^^^^^^
+   |
+   = help: write `Kind.Ident`
+help: write `Kind.Ident`
+   |
+10 |     let k = Kind.Ident
+   |             ++++
+
+sisu: 1 error
+sisu: for more on a code, run `sisu explain <code>`: E0212

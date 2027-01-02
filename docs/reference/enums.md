@@ -113,7 +113,7 @@ fn main() {
 
 ## Building a variant
 
-`Enum.Variant` builds a variant that holds nothing. `Enum.Variant(values)` builds a variant with a payload. A variant is always built through its enum.
+`Enum.Variant` builds a variant that holds nothing. `Enum.Variant(values)` builds a variant with a payload. Where the expected type supplies the enum, `.Variant` and `.Variant(values)` do the same.
 
 ```sisu
 enum Shape {
@@ -156,6 +156,52 @@ enum Shape {
 
 fn main() {
     let c = Circle(5)            // error[E0117]
+}
+```
+
+### Contextual `.Variant`
+
+When the expected type is an enum `E`, `.Variant` builds `E.Variant`. This works in typed `let`s, call arguments, struct fields, enum payloads, `return`s, block tails, assignments, and `loop` `break`s with an outer expected type.
+
+```sisu
+enum Kind {
+    Ident
+    Num(i64)
+}
+
+fn show(k: Kind) {
+    print(k)
+}
+
+fn main() {
+    let k: Kind = .Num(7)
+    let o: Kind? = .Ident
+    let xs = [Kind.Ident, .Num(2)]
+    show(.Ident)                 // Ident
+    print(k)                     // Num(7)
+    print(o.to_string())         // Ident
+    print(xs.len())              // 2
+    print(k == .Num(7))          // true
+}
+```
+
+**Rules**
+
+- On `T?`, `.Some(v)` and `.None` build `Option.Some(v)` and `Option.None`.
+- On `E?`, `.Variant` wraps `E.Variant` in `Some`. On `E??`, it is an error. [E0212](../diagnostics/E0212.md)
+- Sibling types guide `.Variant` in either order across `==`, `!=`, `if`, `match`, array literals and generic call arguments; for `??`, the left side guides the right side.
+- `.Variant` does not unwrap `Result` (`T | E`); write `.Ok(.Variant)` or `Enum.Variant`.
+- An untyped use, a non-enum target, an unannotated `loop` `break`, or written type arguments on `.Variant` are errors. [E0212](../diagnostics/E0212.md)
+- A line that starts with `.` still continues the previous line ([Line continuation](lexical.md#line-continuation)). Write `Enum.Variant` there.
+- Patterns never start with `.`. Write `Ident`, not `.Ident`. [E0123](../diagnostics/E0123.md)
+
+```sisu
+enum Kind {
+    Ident
+}
+
+fn main() {
+    let k = .Ident               // error[E0212]
 }
 ```
 
@@ -729,6 +775,7 @@ fn main() {
 **Scope and value**
 
 - The names of the pattern are in scope in the first block only, and not in the `else` block.
+- An `if` or `while` header can join `let` clauses and `bool` expressions with `&&` ([`if`](expressions.md#if), [`while`](statements.md#while)).
 - An `if let` with an `else` is an expression, as an `if` is.
 - An `if let` without an `else` whose branch gives `unit` gives a `unit` value. When its branch has a value of another type, it has no value. Where `unit?` is expected, an `if let` without an `else` has no value either. [E0043](../diagnostics/E0043.md)
 

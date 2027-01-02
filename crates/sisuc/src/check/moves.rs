@@ -2371,22 +2371,12 @@ impl MoveWalker<'_, '_> {
                 }
             }
             ExprKind::If {
-                cond,
+                clauses,
                 then_block,
                 else_block,
                 ..
             } => {
-                self.prepass_expr(cond, state);
-                let else_ref = else_block.as_ref();
-                self.prepass_branch(
-                    |this, s| this.prepass_block_in(then_block, s),
-                    |this, s| {
-                        if let Some(eb) = else_ref {
-                            this.prepass_block_in(eb, s);
-                        }
-                    },
-                    state,
-                );
+                self.prepass_if(clauses, then_block, else_block.as_deref(), state);
             }
             ExprKind::IfSome {
                 bind,
@@ -2409,6 +2399,9 @@ impl MoveWalker<'_, '_> {
                     },
                     state,
                 );
+            }
+            ExprKind::Is { scrutinee, .. } => {
+                self.prepass_expr(scrutinee, state);
             }
             ExprKind::Match {
                 scrutinee, arms, ..
@@ -3254,20 +3247,18 @@ impl MoveWalker<'_, '_> {
                 self.pop_call_frame();
             }
             ExprKind::If {
-                cond,
+                clauses,
                 then_block,
                 else_block,
                 ..
             } => {
-                self.walk_expr(cond, Demand::Read);
-                let branch_demand = value_branch_demand(demand, expr.ty);
-                self.walk_branch(
-                    |this| this.walk_block(then_block, branch_demand),
-                    |this| {
-                        if let Some(eb) = else_block {
-                            this.walk_block(eb, branch_demand);
-                        }
-                    },
+                self.walk_if(
+                    clauses,
+                    then_block,
+                    else_block.as_deref(),
+                    demand,
+                    expr.ty,
+                    expr.span,
                 );
             }
             ExprKind::IfSome {
@@ -3305,6 +3296,9 @@ impl MoveWalker<'_, '_> {
                 } else {
                     self.walk_match(scrutinee, arms, value_branch_demand(demand, expr.ty));
                 }
+            }
+            ExprKind::Is { scrutinee, .. } => {
+                self.walk_expr(scrutinee, Demand::Read);
             }
             ExprKind::Loop { body, .. } => {
                 self.walk_loop(expr, body);
@@ -4383,6 +4377,404 @@ impl MoveWalker<'_, '_> {
         self.loop_depth -= 1;
     }
 
+    /// Models a unified `If` condition chain in the loop prepass using `O(changes)` deltas.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "handles single-clause fast paths and multi-clause delta join in one place"
+    )]
+    fn prepass_if(
+        &mut self,
+        clauses: &[tir::CondClause],
+        then_block: &Block,
+        else_block: Option<&Block>,
+        state: &mut PreState,
+    ) {
+        if let [tir::CondClause::Cond { expr, .. }] = clauses {
+            self.prepass_expr(expr, state);
+            self.prepass_branch(
+                |this, s| this.prepass_block_in(then_block, s),
+                |this, s| {
+                    if let Some(eb) = else_block {
+                        this.prepass_block_in(eb, s);
+                    }
+                },
+                state,
+            );
+            return;
+        }
+        if let [
+            tir::CondClause::LetSome {
+                bind, scrutinee, ..
+            },
+        ] = clauses
+        {
+            self.prepass_expr(scrutinee, state);
+            self.prepass_branch(
+                |this, s| {
+                    this.prepass_block_in(then_block, s);
+                    s.clear_root(*bind);
+                },
+                |this, s| {
+                    if let Some(eb) = else_block {
+                        this.prepass_block_in(eb, s);
+                    }
+                },
+                state,
+            );
+            return;
+        }
+        let base_mark = state.trail.len();
+        let mut clause_gen: FxHashMap<u32, MoveOrigin> = FxHashMap::default();
+        let mut refutable_count = 0usize;
+        for clause in clauses {
+            let clause_mark = state.trail.len();
+            self.prepass_expr(clause.expr(), state);
+            let (gen_diff, _, diverged) = state.snapshot_changes(clause_mark);
+            for (node, origin) in gen_diff {
+                if let Some(o) = origin {
+                    clause_gen.entry(node).or_insert(o);
+                }
+            }
+            if diverged {
+                break;
+            }
+            if !clause.is_irrefutable() {
+                refutable_count += 1;
+            }
+        }
+        if !state.diverged {
+            self.prepass_block_in(then_block, state);
+            for clause in clauses {
+                for &b in clause.bindings() {
+                    state.clear_root(b);
+                }
+            }
+        }
+        let then_snap = state.snapshot_changes(base_mark);
+        state.rollback(base_mark);
+
+        let else_snap = if refutable_count > 0 {
+            let fail_mark = state.trail.len();
+            for (&node, &o) in &clause_gen {
+                state.set_gen_raw(node, Some(o.as_branch()), true);
+            }
+            for clause in clauses {
+                for &b in clause.bindings() {
+                    state.clear_root(b);
+                }
+            }
+            if let Some(eb) = else_block {
+                self.prepass_block_in(eb, state);
+            }
+            let snap = state.snapshot_changes(fail_mark);
+            state.rollback(fail_mark);
+            Some(snap)
+        } else {
+            None
+        };
+
+        let Some(else_snap) = else_snap else {
+            if then_snap.2 {
+                state.set_diverged(true);
+            } else {
+                for node in then_snap.1 {
+                    state.clear_gen_subtree(node);
+                    state.set_fill_raw(node, state.current_loop_id, true);
+                }
+                for (node, v) in then_snap.0 {
+                    state.set_gen_raw(node, v, true);
+                }
+            }
+            return;
+        };
+
+        match (then_snap.2, else_snap.2) {
+            (true, true) => state.set_diverged(true),
+            (true, false) => {
+                for node in else_snap.1 {
+                    state.clear_gen_subtree(node);
+                    state.set_fill_raw(node, state.current_loop_id, true);
+                }
+                for (node, v) in else_snap.0 {
+                    state.set_gen_raw(node, v, true);
+                }
+            }
+            (false, true) => {
+                for node in then_snap.1 {
+                    state.clear_gen_subtree(node);
+                    state.set_fill_raw(node, state.current_loop_id, true);
+                }
+                for (node, v) in then_snap.0 {
+                    state.set_gen_raw(node, v, true);
+                }
+            }
+            (false, false) => {
+                for node in then_snap.1 {
+                    if else_snap.1.contains(&node) {
+                        state.clear_gen_subtree(node);
+                        state.set_fill_raw(node, state.current_loop_id, true);
+                    }
+                }
+                for (node, v) in then_snap.0 {
+                    if let Some(o) = v {
+                        state.set_gen_raw(node, Some(o.as_branch()), true);
+                    }
+                }
+                for (node, v) in else_snap.0 {
+                    if let Some(o) = v {
+                        state.set_gen_raw(node, Some(o.as_branch()), true);
+                    }
+                }
+            }
+        }
+    }
+
+    /// Walks a unified `If` condition chain, enforcing read holds across later clauses and
+    /// `then_block` and joining all refutable failure states in `O(n + sum |delta_i|)`.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "handles single-clause fast paths, clause holds, linear failure join, and branch merge"
+    )]
+    fn walk_if(
+        &mut self,
+        clauses: &[tir::CondClause],
+        then_block: &Block,
+        else_block: Option<&Block>,
+        demand: Demand,
+        result_ty: Type,
+        expr_span: Span,
+    ) {
+        if let [tir::CondClause::Cond { expr, .. }] = clauses {
+            self.walk_expr(expr, Demand::Read);
+            let branch_demand = value_branch_demand(demand, result_ty);
+            self.walk_branch(
+                |this| this.walk_block(then_block, branch_demand),
+                |this| {
+                    if let Some(eb) = else_block {
+                        this.walk_block(eb, branch_demand);
+                    }
+                },
+            );
+            return;
+        }
+        if let [
+            tir::CondClause::LetSome {
+                bind, scrutinee, ..
+            },
+        ] = clauses
+        {
+            self.walk_if_some(
+                IfSomeOrigin::IfLet,
+                *bind,
+                scrutinee,
+                then_block,
+                else_block,
+                demand,
+                result_ty,
+                expr_span,
+            );
+            return;
+        }
+        let branch_demand = value_branch_demand(demand, result_ty);
+        let base_mark = self.empty.trail.len();
+        let mut clause_deltas: Vec<Vec<(u32, Option<MoveOrigin>)>> =
+            Vec::with_capacity(clauses.len());
+        let mut refutable_flags: Vec<bool> = Vec::with_capacity(clauses.len());
+        let mut held: Vec<(u32, u32)> = Vec::new();
+        let mut any_diverged = false;
+
+        for clause in clauses {
+            let clause_mark = self.empty.trail.len();
+            let scrutinee = clause.expr();
+            let is_move = matches!(scrutinee.kind, ExprKind::Move { .. });
+            let scrut_access = if clause.is_let() && !is_move {
+                self.extract_access_path(scrutinee)
+            } else {
+                None
+            };
+            self.walk_expr(scrutinee, Demand::Read);
+            let delta = self.empty.snapshot_changes(clause_mark);
+            let refutable = !self.diverged && !clause.is_irrefutable();
+            clause_deltas.push(delta);
+            refutable_flags.push(refutable);
+            if self.diverged {
+                any_diverged = true;
+                break;
+            }
+            match clause {
+                tir::CondClause::Cond { .. } => {}
+                tir::CondClause::LetSome {
+                    bind, scrutinee, ..
+                } => {
+                    let bind_ty = self.func.locals[bind.0].ty;
+                    let is_move_only_bind = self.is_move_only(bind_ty);
+                    let bind_root = self.empty.get_root(*bind);
+                    self.empty.clear_subtree(bind_root);
+                    if !is_move
+                        && is_move_only_bind
+                        && let Some((root, ref steps)) = scrut_access
+                    {
+                        let fields = Self::truncated_fields(steps);
+                        held.push(self.held.push(
+                            root,
+                            &fields,
+                            scrutinee.span,
+                            OverlapEarlier::ReadBinding {
+                                binding: self.local_name(*bind),
+                            },
+                        ));
+                    }
+                    if let Some((root, steps)) = scrut_access.as_ref().filter(|_| !is_move) {
+                        let fields = Self::truncated_fields(steps);
+                        let fix_target = self.make_scrutinee_fix(
+                            *root,
+                            steps,
+                            &fields,
+                            scrutinee.span,
+                            is_move_only_bind,
+                        );
+                        self.roles[bind.0] = LocalRole::ReadBinding {
+                            scrutinee: self.source_text(scrutinee.span),
+                            is_for: false,
+                            is_guard: false,
+                            is_safe_access: false,
+                            fix_target,
+                        };
+                    } else {
+                        self.roles[bind.0] = LocalRole::OwnedBinding;
+                    }
+                }
+                tir::CondClause::LetPattern {
+                    bindings,
+                    scrutinee,
+                    ..
+                } => {
+                    let scrut_move_only = self.is_move_only(scrutinee.ty);
+                    let scrut_text = self.source_text(scrutinee.span);
+                    for &b in bindings {
+                        let bind_root = self.empty.get_root(b);
+                        self.empty.clear_subtree(bind_root);
+                        let b_ty = self.func.locals[b.0].ty;
+                        let b_move_only = self.is_move_only(b_ty);
+                        if let Some((root, steps)) = scrut_access.as_ref().filter(|_| !is_move) {
+                            let fields = Self::truncated_fields(steps);
+                            if b_move_only || (scrut_move_only && self.may_be_counted(b_ty)) {
+                                held.push(self.held.push(
+                                    *root,
+                                    &fields,
+                                    scrutinee.span,
+                                    OverlapEarlier::ReadBinding {
+                                        binding: self.local_name(b),
+                                    },
+                                ));
+                            }
+                            let fix_target = self.make_scrutinee_fix(
+                                *root,
+                                steps,
+                                &fields,
+                                scrutinee.span,
+                                b_move_only,
+                            );
+                            self.roles[b.0] = LocalRole::ReadBinding {
+                                scrutinee: scrut_text.clone(),
+                                is_for: false,
+                                is_guard: false,
+                                is_safe_access: false,
+                                fix_target,
+                            };
+                        } else {
+                            self.roles[b.0] = LocalRole::OwnedBinding;
+                        }
+                    }
+                }
+            }
+        }
+
+        if !any_diverged {
+            self.walk_block(then_block, branch_demand);
+        }
+        for (node, entry_id) in held.into_iter().rev() {
+            self.held.pop(node, entry_id);
+        }
+        let then_changes = (!self.diverged).then(|| self.empty.snapshot_changes(base_mark));
+        self.empty.rollback(base_mark);
+        self.diverged = false;
+
+        // Compute the joined state across all refutable clause failure edges in one linear pass.
+        let mut total_after = vec![0usize; refutable_flags.len()];
+        let mut acc = 0usize;
+        for i in (0..refutable_flags.len()).rev() {
+            if refutable_flags[i] {
+                acc += 1;
+            }
+            total_after[i] = acc;
+        }
+        let fail_count = acc;
+        let else_changes = if fail_count == 0 {
+            None
+        } else {
+            let mut tracker: FxHashMap<
+                u32,
+                (Option<MoveOrigin>, usize, usize, Option<MoveOrigin>),
+            > = FxHashMap::default();
+            for (i, delta) in clause_deltas.into_iter().enumerate() {
+                let rem = total_after[i];
+                for (node, val) in delta {
+                    tick();
+                    let entry = tracker.entry(node).or_insert_with(|| {
+                        let initial = self.empty.nodes[node as usize].empty;
+                        (initial, fail_count, 0, initial)
+                    });
+                    let span_fails = entry.1 - rem;
+                    if entry.0.is_some() {
+                        entry.2 += span_fails;
+                    }
+                    entry.0 = val;
+                    entry.1 = rem;
+                    if entry.3.is_none() {
+                        entry.3 = val;
+                    }
+                }
+            }
+            for (node, (cur, rem, mut empty_fails, first_empty)) in tracker {
+                if cur.is_some() {
+                    empty_fails += rem;
+                }
+                let joined = if empty_fails == 0 {
+                    None
+                } else if empty_fails == fail_count {
+                    first_empty
+                } else {
+                    first_empty.map(MoveOrigin::as_branch)
+                };
+                self.empty.set_empty_raw(node, joined);
+            }
+            if let Some(eb) = else_block {
+                self.walk_block(eb, branch_demand);
+            }
+            let snap = (!self.diverged).then(|| self.empty.snapshot_changes(base_mark));
+            self.empty.rollback(base_mark);
+            self.diverged = false;
+            snap
+        };
+
+        match (then_changes, else_changes) {
+            (None, None) => self.diverged = true,
+            (Some(tc), None) => {
+                self.diverged = false;
+                self.empty.apply_changes(&tc);
+            }
+            (None, Some(ec)) => {
+                self.diverged = false;
+                self.empty.apply_changes(&ec);
+            }
+            (Some(tc), Some(ec)) => {
+                self.diverged = false;
+                self.empty.join_branches(&tc, &ec);
+            }
+        }
+    }
+
     fn walk_branch(&mut self, a: impl FnOnce(&mut Self), b: impl FnOnce(&mut Self)) {
         let mark = self.empty.trail.len();
         let start_div = self.diverged;
@@ -4870,12 +5262,14 @@ impl UseIndexBuilder<'_> {
                     }
                 }
                 ExprKind::If {
-                    cond,
+                    clauses,
                     then_block,
                     else_block,
                     ..
                 } => {
-                    self.visit_expr(cond);
+                    for clause in clauses {
+                        self.visit_expr(clause.expr());
+                    }
                     self.visit_block(then_block);
                     if let Some(eb) = else_block {
                         self.visit_block(eb);
@@ -4903,6 +5297,9 @@ impl UseIndexBuilder<'_> {
                         }
                         self.visit_block(&arm.body);
                     }
+                }
+                ExprKind::Is { scrutinee, .. } => {
+                    self.visit_expr(scrutinee);
                 }
                 ExprKind::Loop { body, .. } | ExprKind::Block(body) => {
                     self.visit_block(body);
