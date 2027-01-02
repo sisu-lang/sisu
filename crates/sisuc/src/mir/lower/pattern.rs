@@ -316,10 +316,10 @@ impl Lowering<'_> {
         }
     }
 
-    /// `let bind = optional else { else_block }`, as `if_some` lowers `if let`: a borrowed place
-    /// is borrowed into a temporary, which stays on the scope stack, and `bind` borrows the
-    /// payload. A `let mut` name, or any other scrutinee, is copied into an owned optional, whose
-    /// payload `bind` takes.
+    /// Lowers `let bind = optional else { else_block }`, as `CondClause::LetSome` lowers `if let`.
+    /// A borrowed place goes into a temporary that `fail` ends before `else_block`, while `pass`
+    /// pushes it onto `self.scope` and borrows the payload into `bind`. A `let mut` name, or any
+    /// other scrutinee, copies into an owned optional, whose payload `bind` takes.
     fn let_else_some(
         &mut self,
         bind: LocalId,
@@ -343,7 +343,6 @@ impl Lowering<'_> {
                 dest: Some(optional),
                 value: Rvalue::Borrow(place),
             });
-            self.scope.push((optional, true));
             (optional, true)
         } else {
             (self.temp_of(scrutinee)?, false)
@@ -354,11 +353,17 @@ impl Lowering<'_> {
             some: pass,
             none: fail,
         });
-        // No name exists yet on the fail edge.
+        // End a borrowed optional before `else_block`, because no binding exists on `fail`.
         self.current = Some(fail);
+        if borrowed {
+            self.push(Statement::End(optional));
+        }
         self.cover(cover.and_then(|c| c.else_id));
         self.else_edge(else_block);
         self.current = Some(pass);
+        if borrowed {
+            self.scope.push((optional, true));
+        }
         self.cover(cover.and_then(|c| c.then_id));
         self.bind_payload(bind, optional, borrowed);
         Some(())

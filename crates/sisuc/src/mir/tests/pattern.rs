@@ -422,15 +422,6 @@ fn wide_guard_probes_once_per_read() {
 const EVAL: &str = "enum Expr {\n    Num(i64)\n    Add(Expr, Expr)\n    Mul(Expr, Expr)\n}\n\
     fn eval(e: Expr) -> i64 {\n    match e {\n        Num(n) => n\n        Add(a, b) => eval(a) + eval(b)\n        Mul(a, b) => (eval(a) * eval(b)) % 1_000_003\n    }\n}";
 
-/// The mir of `src` as `build` gives it, and its function `name`.
-fn built_function(src: &str, name: &str) -> Function {
-    build(&checked(src))
-        .functions
-        .into_iter()
-        .find(|f| f.name == name)
-        .unwrap_or_else(|| panic!("no function {name}"))
-}
-
 /// How many `end`s of `local` `block` holds.
 fn ends(f: &Function, block: BlockId, local: LocalId) -> usize {
     f.blocks[block.0]
@@ -1320,4 +1311,56 @@ fn t() {
         .filter(|s| matches!(s, Statement::Cover(_)))
         .count();
     assert_eq!(covers, 7, "expected exact clause cover statements in {f:?}");
+}
+
+#[test]
+fn let_else_some_fail_edge_should_end_optional_before_else_block() {
+    let src = "\
+struct Handle: NoCopy { s: string }
+struct BoxOpt { opt: Handle? }
+fn run(mut p: BoxOpt) -> string {
+    let mut out = \"filled\"
+    for _ in 0..1 {
+        let h = p.opt else {
+            p.opt = Some(Handle(s: \"x\"))
+            break
+        }
+        out = h.s
+    }
+    out
+}
+fn main() {
+    let mut p = BoxOpt(opt: None)
+    print(run(mut p))
+    if let h = p.opt { print(h.s) }
+}
+";
+    let f = built_function(src, "run");
+    let (optional, none) = f
+        .blocks
+        .iter()
+        .find_map(|block| match block.term {
+            Terminator::IfPresent { optional, none, .. } => Some((optional, none)),
+            _ => None,
+        })
+        .expect("`run` should branch on `IfPresent`");
+    let stmts = &f.blocks[none.0].stmts;
+    let end_at = stmts
+        .iter()
+        .position(|stmt| matches!(stmt, Statement::End(local) if *local == optional))
+        .unwrap_or_else(|| panic!("fail edge bb{} should end {optional:?}:\n{f:?}", none.0));
+    let write_at = stmts
+        .iter()
+        .position(|stmt| match stmt {
+            Statement::Take { place, .. } | Statement::Store { place, .. } => {
+                place.local == LocalId(0)
+            }
+            _ => false,
+        })
+        .unwrap_or_else(|| panic!("fail edge bb{} should write `p.opt`:\n{f:?}", none.0));
+    assert!(
+        end_at < write_at,
+        "fail edge bb{} should end {optional:?} before writing `p.opt` (end={end_at}, write={write_at}):\n{f:?}",
+        none.0,
+    );
 }
