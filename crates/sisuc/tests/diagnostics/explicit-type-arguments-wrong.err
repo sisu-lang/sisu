@@ -11,6 +11,11 @@ error[E0053]: `f` takes 2 arguments, found 3
    |
 27 |     let a = f<S>(S(), 2, 3)
    |             ^^^^^^^^^^^^^^^
+   |
+  ::: explicit-type-arguments-wrong.sisu:22:1
+   |
+22 | fn f<T: Conv<U>, U>(a: T, _b: U) -> U { a.conv() }
+   | -------------------------------------- defined here
 
 error[E0137]: `f` takes 2 type arguments, but 1 was given
   --> explicit-type-arguments-wrong.sisu:27:14
@@ -23,6 +28,11 @@ error[E0053]: `g` takes 2 arguments, found 3
    |
 28 |     let b = g<S>(S(), 2, 3)
    |             ^^^^^^^^^^^^^^^
+   |
+  ::: explicit-type-arguments-wrong.sisu:23:1
+   |
+23 | fn g<T: Conv<i64>, U>(a: T, _b: U) -> i64 { a.conv() }
+   | ------------------------------------------ defined here
 
 error[E0137]: `g` takes 2 type arguments, but 1 was given
   --> explicit-type-arguments-wrong.sisu:28:14
@@ -35,6 +45,11 @@ error[E0053]: `g` takes 2 arguments, found 3
    |
 29 |     let c = g<Nope, i64>(S(), 2, 3)
    |             ^^^^^^^^^^^^^^^^^^^^^^^
+   |
+  ::: explicit-type-arguments-wrong.sisu:23:1
+   |
+23 | fn g<T: Conv<i64>, U>(a: T, _b: U) -> i64 { a.conv() }
+   | ------------------------------------------ defined here
 
 error[E0030]: cannot find type `Nope`
   --> explicit-type-arguments-wrong.sisu:29:15
@@ -49,18 +64,33 @@ error[E0053]: `g` takes 2 arguments, found 1
    |
 30 |     let d = g<S, i64>(S())
    |             ^^^^^^^^^^^^^^
+   |
+  ::: explicit-type-arguments-wrong.sisu:23:1
+   |
+23 | fn g<T: Conv<i64>, U>(a: T, _b: U) -> i64 { a.conv() }
+   | ------------------------------------------ defined here; missing `_b: U`
 
 error[E0053]: `k` takes 2 arguments, found 1
   --> explicit-type-arguments-wrong.sisu:31:13
    |
 31 |     let e = k<S, i64>(S())
    |             ^^^^^^^^^^^^^^
+   |
+  ::: explicit-type-arguments-wrong.sisu:24:1
+   |
+24 | fn k<T: Conv<R.Item>, R: Source>(t: T, _r: R) -> i64 { 1 }
+   | ----------------------------------------------------- defined here; missing `_r: R`
 
 error[E0053]: `two` takes 2 arguments, found 3
   --> explicit-type-arguments-wrong.sisu:32:13
    |
 32 |     let h = two<A, A>(1, 2, 3)
    |             ^^^^^^^^^^^^^^^^^^
+   |
+  ::: explicit-type-arguments-wrong.sisu:21:1
+   |
+21 | fn two<T, U>(a: T, _b: U) -> T { a }
+   | ------------------------------- defined here
 
 sisu: 10 errors
 sisu: for more on a code, run `sisu explain <code>`: E0030, E0053, E0137

@@ -448,7 +448,7 @@ mod tests {
             at: Span::new(29, 32),
             origin: None,
             fix: None,
-            conversion: false,
+            optional_unwrap: super::super::OptionalUnwrap::None,
             layers: false,
             same_iterator_name: false,
         }
@@ -468,7 +468,7 @@ mod tests {
             at: Span::new(29, 32),
             origin: None,
             fix: None,
-            conversion: false,
+            optional_unwrap: super::super::OptionalUnwrap::None,
             layers: false,
             same_iterator_name: false,
         }

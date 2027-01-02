@@ -3964,3 +3964,101 @@ fn error_spans_should_keep_unconditional_recursion_warning_for_no_main_and_outsi
         assert_eq!(found, expected, "row `{name}`");
     }
 }
+
+#[test]
+fn literal_negative_array_index_should_report_e0132_on_read_and_write() {
+    let read_src = "struct Box { xs: [i64] }\nfn make() -> [i64] { [1, 2] }\nfn main() {\n    let a = [1, 2]\n    let b = Box(xs: [1, 2])\n    print(a[-1])\n    print(a[-(1)])\n    print(b.xs[-1])\n    print(make()[-2])\n    print(a[-9223372036854775808])\n}\n";
+    let ds = diags(read_src);
+    let positions: Vec<_> = ds
+        .iter()
+        .map(|d| (d.code(), at(read_src, d.span())))
+        .collect();
+    assert_eq!(
+        positions,
+        [
+            (Code::ForeignRange, (6, 13)),
+            (Code::ForeignRange, (7, 13)),
+            (Code::ForeignRange, (8, 16)),
+            (Code::ForeignRange, (9, 18)),
+            (Code::ForeignRange, (10, 13)),
+        ]
+    );
+    assert!(ds.iter().all(|d| d.help().is_some()));
+
+    let write_src = "fn main() {\n    let mut a = [1, 2]\n    a[-1] = 3\n    print(a[0])\n}\n";
+    codes(write_src, &[(Code::ForeignRange, (3, 7))]);
+
+    // Valid controls: `-0` is zero, and dynamic negative variables stay run-time checks.
+    for valid in [
+        "fn main() {\n    let a = [1, 2]\n    print(a[-0])\n}\n",
+        "fn main() {\n    let a = [1, 2]\n    let i = -1\n    print(a[i])\n}\n",
+    ] {
+        assert_eq!(diags(valid), [], "{valid}");
+    }
+}
+
+#[test]
+fn argument_count_should_attach_callee_signature_and_prelude_note() {
+    let user_few = "fn greet(name: string, mut times: i64) -> string {\n    times += 1\n    name\n}\nfn main() {\n    print(greet(\"Ada\"))\n}\n";
+    let d = diagnostic(
+        user_few,
+        Code::ArgumentCount,
+        (6, 11, "greet(\"Ada\")"),
+        &[(1, 1)],
+    );
+    assert_eq!(d.notes().len(), 0);
+
+    let user_many =
+        "fn greet(name: string) -> string { name }\nfn main() {\n    print(greet(\"Ada\", 2))\n}\n";
+    let d = diagnostic(
+        user_many,
+        Code::ArgumentCount,
+        (3, 11, "greet(\"Ada\", 2)"),
+        &[(1, 1)],
+    );
+    assert_eq!(d.notes().len(), 0);
+
+    let iface = "interface Adder {\n    fn add(self, a: i64, b: i64) -> i64\n}\nfn f<T: Adder>(t: T) -> i64 {\n    t.add(1)\n}\nfn main() {}\n";
+    diagnostic(iface, Code::ArgumentCount, (5, 5, "t.add(1)"), &[(2, 5)]);
+
+    let move_and_broken = "struct S: NoCopy { v: i64 }\nfn take(move s: S) { print(s.v) }\nfn bad(x: Nope) {}\nfn main() {\n    take()\n    bad()\n}\n";
+    let ds = diags(move_and_broken);
+    let counts: Vec<_> = ds
+        .iter()
+        .filter(|d| d.code() == Code::ArgumentCount)
+        .map(|d| at(move_and_broken, d.span()))
+        .collect();
+    assert_eq!(counts, [(5, 5), (6, 5)]);
+
+    // Optional `string?` passed to `panic` gets unwrap help; nearby `fn rang` overrides `range`.
+    let panic_opt = "fn f(s: string?) {\n    panic(s)\n}\nfn main() {}\n";
+    let d = diagnostic(panic_opt, Code::Mismatch, (2, 11, "s"), &[]);
+    assert!(d.help().is_some());
+
+    let rang_near = "fn rang(n: i64) -> i64 { n }\nfn main() {\n    print(range(3))\n}\n";
+    let d = diagnostic(rang_near, Code::FunctionNotFound, (3, 11, "range"), &[]);
+    assert_eq!(d.fixes().len(), 1);
+
+    // Prelude method: never points into the prelude; emits a note when parameters are omitted.
+    let (_, ds) = checked_with(
+        PRELUDE_SOURCE,
+        "fn main() {\n    let xs = [1, 2]\n    print(xs.contains())\n}\n",
+    );
+    let [d] = ds.as_slice() else {
+        panic!("expected one E0053, got {ds:?}")
+    };
+    assert_eq!(d.code(), Code::ArgumentCount);
+    assert_eq!(d.secondary(), []);
+    assert_eq!(d.notes().len(), 1);
+
+    let (_, ds) = checked_with(
+        PRELUDE_SOURCE,
+        "fn main() {\n    let xs = [1, 2]\n    print(xs.contains(1, 2))\n}\n",
+    );
+    let [d] = ds.as_slice() else {
+        panic!("expected one E0053, got {ds:?}")
+    };
+    assert_eq!(d.code(), Code::ArgumentCount);
+    assert_eq!(d.secondary(), []);
+    assert_eq!(d.notes().len(), 0);
+}

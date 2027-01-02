@@ -64,7 +64,7 @@ error[E0032]: expected `string`, found `i64`
   --> E0062-index-continues.sisu:51:21
    |
 51 |     let s: string = c.yss[0][0]
-   |            ------   ^^^^^^^^^^^
+   |            ------   ^^^^^^^^^^^ found `i64`
    |            |
    |            declared as `string` here
 
@@ -140,7 +140,7 @@ error[E0032]: expected `string`, found `i64`
   --> E0062-index-continues.sisu:75:21
    |
 75 |     let s: string = c?.yss[0][0]
-   |            ------   ^^^^^^^^^^^^
+   |            ------   ^^^^^^^^^^^^ found `i64`
    |            |
    |            declared as `string` here
 

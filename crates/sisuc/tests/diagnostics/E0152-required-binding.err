@@ -4,7 +4,7 @@ error[E0152]: `Impl` does not meet `B`
 5 | struct Impl: B<i64> {}
   |              ^^^^^^
   |
-  = help: fn first<I: Iterator<Item = i64>>(self, mut it: I) -> i64?
+  = help: add `fn first<I: Iterator<Item = i64>>(self, mut it: I) -> i64?`
 
 sisu: 1 error
 sisu: for more on a code, run `sisu explain <code>`: E0152

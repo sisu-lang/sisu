@@ -1,4 +1,4 @@
-error[E0123]: write `R(w)`
+error[E0123]: patterns use `(` and `)`, not `{` and `}`
   --> E0123-braces-lines.sisu:17:18
    |
 17 |             x: R { w }
@@ -10,7 +10,7 @@ help: write `R(w)`
 17 +             x: R(w)
    |
 
-error[E0123]: write `E.P(x, y)`
+error[E0123]: patterns use `(` and `)`, not `{` and `}`
   --> E0123-braces-lines.sisu:25:13
    |
 25 |           E.P {
@@ -29,13 +29,15 @@ help: write `E.P(x, y)`
 25 +         E.P(x, y) => print(x)
    |
 
-error[E0123]: write `E.P(x, y)`
+error[E0123]: patterns use `(` and `)`, not `{` and `}`
   --> E0123-braces-lines.sisu:35:13
    |
 35 |           E.P { x, // keep me
    |  _____________^
 36 | |             y } => print(x)
    | |_______________^
+   |
+   = help: write `E.P(x, y)`
 
 sisu: 3 errors
 sisu: for more on a code, run `sisu explain <code>`: E0123

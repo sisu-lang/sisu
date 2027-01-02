@@ -4488,7 +4488,7 @@ impl Checker<'_> {
                     at,
                     origin: None,
                     fix: None,
-                    conversion: false,
+                    optional_unwrap: crate::diagnostic::OptionalUnwrap::None,
                     layers: false,
                     same_iterator_name: false,
                 }

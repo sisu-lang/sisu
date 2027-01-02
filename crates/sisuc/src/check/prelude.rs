@@ -321,6 +321,7 @@ impl Checker<'_> {
                 want_max: Some(2),
                 found: args.len(),
                 at: span,
+                callee: None,
             });
             self.stray(args);
             return Err(Poisoned::typed(Type::UNIT, reported));
@@ -437,6 +438,7 @@ impl Checker<'_> {
             want_max: None,
             found: args.len(),
             at: span,
+            callee: None,
         });
         self.stray(args);
         Err(Poisoned::typed(ret, reported))
@@ -458,7 +460,11 @@ impl Checker<'_> {
             origin: None,
             fix: (printed && self.one_line(arg.span))
                 .then_some(MismatchFix::WrapInString(arg.span)),
-            conversion: false,
+            optional_unwrap: if matches!(got.kind(), TypeKind::Optional(p) if p == Type::STRING) {
+                crate::diagnostic::OptionalUnwrap::Plain
+            } else {
+                crate::diagnostic::OptionalUnwrap::None
+            },
             layers: false,
             same_iterator_name: false,
         });

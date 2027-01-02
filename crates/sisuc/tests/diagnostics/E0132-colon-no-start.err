@@ -1,9 +1,10 @@
-error[E0132]: write `xs[..3]`
+error[E0132]: Sisu uses `..` for slices, not `:`
  --> E0132-colon-no-start.sisu:3:14
   |
 3 |     print(xs[:3])
   |              ^
   |
+  = help: write `xs[..3]`
 help: write `..`
   |
 3 -     print(xs[:3])

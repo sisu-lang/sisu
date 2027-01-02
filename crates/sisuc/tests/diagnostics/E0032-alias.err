@@ -4,7 +4,7 @@ error[E0032]: expected `Grid`, found `string`
 12 | fn pick() -> Grid {
    |              ---- `pick` returns `Grid`
 13 |     "x"
-   |     ^^^
+   |     ^^^ found `string`
 
 error[E0032]: expected `Grid`, found `string`
   --> E0032-alias.sisu:17:12
@@ -12,13 +12,13 @@ error[E0032]: expected `Grid`, found `string`
 16 | fn early() -> Grid {
    |               ---- `early` returns `Grid`
 17 |     return "x"
-   |            ^^^
+   |            ^^^ found `string`
 
 error[E0032]: expected `Grid`, found `string`
   --> E0032-alias.sisu:25:19
    |
 25 |     let a: Grid = "x"
-   |            ----   ^^^
+   |            ----   ^^^ found `string`
    |            |
    |            declared as `Grid` here
 
@@ -26,7 +26,7 @@ error[E0032]: expected `Grid`, found `string`
   --> E0032-alias.sisu:27:30
    |
 27 |     let board = Board(cells: "z")
-   |                              ^^^
+   |                              ^^^ found `string`
    |
   ::: E0032-alias.sisu:5:12
    |
@@ -43,7 +43,7 @@ error[E0032]: expected `Grid`, found `string`
   --> E0032-alias.sisu:30:9
    |
 30 |     g = "w"
-   |         ^^^
+   |         ^^^ found `string`
    |
   ::: E0032-alias.sisu:26:13
    |
@@ -54,7 +54,7 @@ error[E0032]: expected `Grid`, found `string`
   --> E0032-alias.sisu:31:10
    |
 31 |     size("y")
-   |          ^^^
+   |          ^^^ found `string`
    |
   ::: E0032-alias.sisu:8:12
    |
@@ -65,7 +65,7 @@ error[E0032]: expected `[Grid]`, found `string`
   --> E0032-alias.sisu:32:10
    |
 32 |     pass("v")
-   |          ^^^
+   |          ^^^ found `string`
    |
   ::: E0032-alias.sisu:20:12
    |

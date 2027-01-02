@@ -353,6 +353,11 @@ error[E0053]: `bump` takes 1 argument, found 2
     |
 193 |     bump(mut c.m.v, 1)
     |     ^^^^^^^^^^^^^^^^^^
+    |
+   ::: E0062-peel-dot.sisu:88:1
+    |
+ 88 | fn bump(mut x: i64) {
+    | -------------------- defined here
 
 error[E0062]: `c` may be `None`
    --> E0062-peel-dot.sisu:193:14
@@ -367,6 +372,11 @@ error[E0053]: `Bumper.bumpm` takes 1 argument, found 2
     |
 197 |     t.bumpm(mut c.m.v, 1)
     |     ^^^^^^^^^^^^^^^^^^^^^
+    |
+   ::: E0062-peel-dot.sisu:169:5
+    |
+169 |     fn bumpm(self, mut x: i64) {
+    |     --------------------------- defined here
 
 error[E0062]: `c` may be `None`
    --> E0062-peel-dot.sisu:197:17
@@ -597,6 +607,11 @@ error[E0053]: `bump` takes 1 argument, found 2
     |
 293 |     bump(c.m.v, 1)
     |     ^^^^^^^^^^^^^^
+    |
+   ::: E0062-peel-dot.sisu:88:1
+    |
+ 88 | fn bump(mut x: i64) {
+    | -------------------- defined here
 
 error[E0062]: `c` may be `None`
    --> E0062-peel-dot.sisu:293:10
@@ -611,6 +626,11 @@ error[E0053]: `Bumper.bumpm` takes 1 argument, found 2
     |
 297 |     t.bumpm(c.m.v, 1)
     |     ^^^^^^^^^^^^^^^^^
+    |
+   ::: E0062-peel-dot.sisu:169:5
+    |
+169 |     fn bumpm(self, mut x: i64) {
+    |     --------------------------- defined here
 
 error[E0062]: `c` may be `None`
    --> E0062-peel-dot.sisu:297:13
@@ -625,6 +645,11 @@ error[E0053]: `take` takes 1 argument, found 2
     |
 301 |     take(c.m.v, 1)
     |     ^^^^^^^^^^^^^^
+    |
+   ::: E0062-peel-dot.sisu:288:1
+    |
+288 | fn take<T>(mut x: T?) {
+    | ---------------------- defined here
 
 error[E0062]: `c` may be `None`
    --> E0062-peel-dot.sisu:301:10
@@ -664,6 +689,11 @@ error[E0053]: `Bp.bp` takes 1 argument, found 2
     |
 309 |     u.bp(c.m.v, 1)
     |     ^^^^^^^^^^^^^^
+    |
+   ::: E0062-peel-dot.sisu:237:5
+    |
+237 |     fn bp(self, mut x: i64)
+    |     ----------------------- defined here
 
 error[E0062]: `c` may be `None`
    --> E0062-peel-dot.sisu:309:10
@@ -678,6 +708,11 @@ error[E0053]: `Box<i64>.put` takes 1 argument, found 2
     |
 313 |     b.put(c.m.v, 1)
     |     ^^^^^^^^^^^^^^^
+    |
+   ::: E0062-peel-dot.sisu:242:5
+    |
+242 |     fn put(self, mut x: T) {
+    |     ----------------------- defined here
 
 error[E0062]: `c` may be `None`
    --> E0062-peel-dot.sisu:313:11
@@ -708,6 +743,11 @@ error[E0053]: `Bp.bp` takes 1 argument, found 2
     |
 321 |     u.bp(c.m.v, 1)
     |     ^^^^^^^^^^^^^^
+    |
+   ::: E0062-peel-dot.sisu:237:5
+    |
+237 |     fn bp(self, mut x: i64)
+    |     ----------------------- defined here
 
 error[E0062]: `c` may be `None`
    --> E0062-peel-dot.sisu:321:10
@@ -722,6 +762,11 @@ error[E0053]: `Bumper.bumpm` takes 1 argument, found 2
     |
 325 |     t?.bumpm(c.m.v, 1)
     |     ^^^^^^^^^^^^^^^^^^
+    |
+   ::: E0062-peel-dot.sisu:169:5
+    |
+169 |     fn bumpm(self, mut x: i64) {
+    |     --------------------------- defined here
 
 error[E0062]: `c` may be `None`
    --> E0062-peel-dot.sisu:325:14
@@ -736,6 +781,11 @@ error[E0053]: `bump` takes 1 argument, found 2
     |
 329 |     bump(c.m.v, 1)
     |     ^^^^^^^^^^^^^^
+    |
+   ::: E0062-peel-dot.sisu:88:1
+    |
+ 88 | fn bump(mut x: i64) {
+    | -------------------- defined here
 
 error[E0062]: `c` may be `None`
    --> E0062-peel-dot.sisu:329:10
@@ -789,6 +839,11 @@ error[E0053]: `bump` takes 1 argument, found 2
     |
 341 |     bump(y: c.m.v, 1)
     |     ^^^^^^^^^^^^^^^^^
+    |
+   ::: E0062-peel-dot.sisu:88:1
+    |
+ 88 | fn bump(mut x: i64) {
+    | -------------------- defined here
 
 error[E0055]: this call takes no labels on its arguments
    --> E0062-peel-dot.sisu:341:10
@@ -839,6 +894,11 @@ error[E0053]: `bump` takes 1 argument, found 2
     |
 354 |     bump(c.m.v, c.m.v)
     |     ^^^^^^^^^^^^^^^^^^
+    |
+   ::: E0062-peel-dot.sisu:88:1
+    |
+ 88 | fn bump(mut x: i64) {
+    | -------------------- defined here
 
 error[E0062]: `c` may be `None`
    --> E0062-peel-dot.sisu:354:10
@@ -861,6 +921,11 @@ error[E0053]: `bump` takes 1 argument, found 2
     |
 358 |     bump(c.m.v + 1, 2)
     |     ^^^^^^^^^^^^^^^^^^
+    |
+   ::: E0062-peel-dot.sisu:88:1
+    |
+ 88 | fn bump(mut x: i64) {
+    | -------------------- defined here
 
 error[E0062]: `c` may be `None`
    --> E0062-peel-dot.sisu:358:10

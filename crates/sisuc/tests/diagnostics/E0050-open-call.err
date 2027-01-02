@@ -34,7 +34,7 @@ error[E0032]: expected `i64?`, found `u8`
   --> E0050-open-call.sisu:20:43
    |
 20 | fn coalesce(u: u8) -> i64? { first([]) ?? u }
-   |                       ----                ^
+   |                       ----                ^ found `u8`
    |                       |
    |                       `coalesce` returns `i64?`
 

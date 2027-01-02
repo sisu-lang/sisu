@@ -2,7 +2,7 @@ error[E0032]: expected `char?`, found `u8`
  --> E0032-through-i64.sisu:3:20
   |
 3 |     let c: char? = b
-  |            -----   ^
+  |            -----   ^ found `u8`
   |            |
   |            declared as `char?` here
 

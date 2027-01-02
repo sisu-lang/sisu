@@ -2,7 +2,7 @@ error[E0032]: expected `(i64) -> i64`, found `(string) -> i64`
  --> E0032-closure-param-type.sisu:5:27
   |
 5 |     let f: (i64) -> i64 = (x: string) => 1
-  |            ------------   ^^^^^^^^^^^^^^^^
+  |            ------------   ^^^^^^^^^^^^^^^^ found `(string) -> i64`
   |            |
   |            declared as `(i64) -> i64` here
 

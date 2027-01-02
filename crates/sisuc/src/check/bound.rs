@@ -224,7 +224,8 @@ impl Checker<'_> {
         owner.extend_from_slice(iargs.get());
         Checker::stamp_mut_params(args, &requirement.modes, &mut self.body.memos.mut_values);
         if params.len() != args.len() {
-            let reported = self.wrong_count(span, name, params.len(), args);
+            let callee = Some(self.requirement_signature(requirement, args.len()));
+            let reported = self.wrong_count(span, name, params.len(), args, callee);
             return Err(self.failed_counted_call(
                 (ret, &declared, &owner, &bounds),
                 site,

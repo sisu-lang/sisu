@@ -4,7 +4,7 @@ error[E0032]: expected `Two<X, i64>?`, found `Two<X, bool>?`
 26 | fn s_same<X>() -> Two<X, i64>? {
    |                   ------------ `s_same` returns `Two<X, i64>?`
 27 |     mkp()
-   |     ^^^^^
+   |     ^^^^^ found `Two<X, bool>?`
 
 error[E0032]: expected `Other<X, i64>?`, found `Two<_, bool>?`
   --> E0032-open-result-of-optional.sisu:31:5
@@ -12,7 +12,7 @@ error[E0032]: expected `Other<X, i64>?`, found `Two<_, bool>?`
 30 | fn s_other<X>() -> Other<X, i64>? {
    |                    -------------- `s_other` returns `Other<X, i64>?`
 31 |     mkp()
-   |     ^^^^^
+   |     ^^^^^ found `Two<_, bool>?`
 
 error[E0032]: expected `Gen<X, i64>?`, found `Gen<X, bool>?`
   --> E0032-open-result-of-optional.sisu:35:5
@@ -20,13 +20,13 @@ error[E0032]: expected `Gen<X, i64>?`, found `Gen<X, bool>?`
 34 | fn e_same<X>() -> Gen<X, i64>? {
    |                   ------------ `e_same` returns `Gen<X, i64>?`
 35 |     mkg()
-   |     ^^^^^
+   |     ^^^^^ found `Gen<X, bool>?`
 
 error[E0032]: expected `Two<i64, i64>?`, found `Two<i64, bool>?`
   --> E0032-open-result-of-optional.sisu:39:29
    |
 39 |     let a: Two<i64, i64>? = mkp()
-   |            --------------   ^^^^^
+   |            --------------   ^^^^^ found `Two<i64, bool>?`
    |            |
    |            declared as `Two<i64, i64>?` here
 

@@ -4,7 +4,7 @@ error[E0032]: expected `i64`, found `i64?`
 1 | fn whole(x: f64) -> i64 {
   |                     --- `whole` returns `i64`
 2 |     i64(x)
-  |     ^^^^^^
+  |     ^^^^^^ found `i64?`
   |
   = help: a conversion that can fail gives an optional: give a default with `??`, or unwrap it with `if let`
 

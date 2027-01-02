@@ -712,6 +712,7 @@ struct P {
 fn main() { P().m() }
 === expect diagnostic ===
 E0053 4:13 "P().m()"
+secondary: 2:5
 === case field_on_i64 ===
 === source ===
 fn main() {

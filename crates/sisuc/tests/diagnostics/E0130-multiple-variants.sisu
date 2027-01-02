@@ -1,0 +1,15 @@
+// GIVEN an enum `Color` with four variants and a `match` that covers only `Red` at 12:5
+// WHEN `sisu check` runs on it
+// THEN it reports E0130 at 12:5 naming all three missing variants and offering all three arms
+enum Color {
+    Red
+    Green
+    Blue
+    Yellow
+}
+fn main() {
+    let c = Color.Red
+    match c {
+        Red => print(1)
+    }
+}

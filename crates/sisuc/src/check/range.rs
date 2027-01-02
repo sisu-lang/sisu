@@ -109,6 +109,7 @@ impl Checker<'_> {
                 want_max: None,
                 found: args.len(),
                 at: span,
+                callee: None,
             });
             reported.get_or_insert(error);
         }
@@ -467,6 +468,7 @@ impl Checker<'_> {
                 want_max: None,
                 found: args.len(),
                 at: span,
+                callee: None,
             };
             let reported = self.diagnostics.error(d);
             self.get_arguments(args);

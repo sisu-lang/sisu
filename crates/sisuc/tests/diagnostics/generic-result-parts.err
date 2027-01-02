@@ -2,7 +2,7 @@ error[E0032]: expected `By<i64>`, found `Bx<i64>`
   --> generic-result-parts.sisu:30:22
    |
 30 |     let a: By<i64> = mkb(1)
-   |            -------   ^^^^^^
+   |            -------   ^^^^^^ found `Bx<i64>`
    |            |
    |            declared as `By<i64>` here
 
@@ -10,7 +10,7 @@ error[E0032]: expected `Eb<i64>`, found `Ea<i64>`
   --> generic-result-parts.sisu:31:22
    |
 31 |     let b: Eb<i64> = mke(1)
-   |            -------   ^^^^^^
+   |            -------   ^^^^^^ found `Ea<i64>`
    |            |
    |            declared as `Eb<i64>` here
 

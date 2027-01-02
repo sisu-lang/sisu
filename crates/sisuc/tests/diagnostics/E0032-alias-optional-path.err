@@ -2,7 +2,7 @@ error[E0032]: expected `bool?`, found `i64?`
  --> E0032-alias-optional-path.sisu:4:20
   |
 4 |     let a: bool? = O.None
-  |            -----   ^^^^^^
+  |            -----   ^^^^^^ found `i64?`
   |            |
   |            declared as `bool?` here
 

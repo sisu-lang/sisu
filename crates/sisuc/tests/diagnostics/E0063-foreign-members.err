@@ -1,0 +1,42 @@
+error[E0063]: `[i64]` has no method `append`
+ --> E0063-foreign-members.sisu:7:8
+  |
+7 |     xs.append(3)
+  |        ^^^^^^
+  |
+  = help: use `push` to add an element to an array
+
+error[E0063]: `[i64]` has no field `length`
+ --> E0063-foreign-members.sisu:8:14
+  |
+8 |     print(xs.length)
+  |              ^^^^^^
+  |
+  = help: use `len()` to get the length of an array
+
+error[E0063]: `[i64]` has no method `length`
+ --> E0063-foreign-members.sisu:9:14
+  |
+9 |     print(xs.length())
+  |              ^^^^^^
+  |
+  = help: use `len()` to get the length of an array
+
+error[E0063]: `string` has no field `length`
+  --> E0063-foreign-members.sisu:10:13
+   |
+10 |     print(s.length)
+   |             ^^^^^^
+   |
+   = help: use `len()` to get the byte length of a string
+
+error[E0063]: `string` has no method `length`
+  --> E0063-foreign-members.sisu:11:13
+   |
+11 |     print(s.length())
+   |             ^^^^^^
+   |
+   = help: use `len()` to get the byte length of a string
+
+sisu: 5 errors
+sisu: for more on a code, run `sisu explain <code>`: E0063

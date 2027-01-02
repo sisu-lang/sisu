@@ -1,4 +1,4 @@
-error[E0032]: expected `i8`, `i16`, `i32`, `i64`, `f32` or `f64`, found `string`
+error[E0032]: expected a signed integer or float, found `string`
   --> E0032-origin-negated.sisu:10:16
    |
 10 |         break -"x"
@@ -8,7 +8,7 @@ error[E0032]: expected `i64`, found `string`
   --> E0032-origin-negated.sisu:14:19
    |
 14 |     let b: i64 = -"x"
-   |            ---    ^^^
+   |            ---    ^^^ found `string`
    |            |
    |            declared as `i64` here
 
@@ -18,13 +18,13 @@ error[E0032]: expected `i64`, found `string`
 17 | fn branch(c: bool) -> i64 {
    |                       --- `branch` returns `i64`
 18 |     if c { 1 } else { -"x" }
-   |                        ^^^
+   |                        ^^^ found `string`
 
 error[E0032]: expected `i64`, found `string`
   --> E0032-origin-negated.sisu:24:11
    |
 24 |     take(-"x")
-   |           ^^^
+   |           ^^^ found `string`
    |
   ::: E0032-origin-negated.sisu:20:12
    |
@@ -37,9 +37,9 @@ error[E0032]: expected `i64`, found `string`
 26 | fn returned() -> i64 {
    |                  --- `returned` returns `i64`
 27 |     -"x"
-   |      ^^^
+   |      ^^^ found `string`
 
-error[E0032]: expected `i8`, `i16`, `i32`, `i64`, `f32` or `f64`, found `string`
+error[E0032]: expected a signed integer or float, found `string`
   --> E0032-origin-negated.sisu:30:21
    |
 30 |     let b: i64 = -(-"x")
@@ -49,7 +49,7 @@ error[E0032]: expected `i64`, found `bool`
   --> E0032-origin-negated.sisu:34:19
    |
 34 |     let b: i64 = -true
-   |            ---    ^^^^
+   |            ---    ^^^^ found `bool`
    |            |
    |            declared as `i64` here
 
@@ -59,13 +59,13 @@ error[E0032]: expected `i64`, found `string`
 38 |     let mut b = 1
    |             - `b` has the type `i64`
 39 |     b = -"x"
-   |          ^^^
+   |          ^^^ found `string`
 
 error[E0032]: expected `i64`, found `char`
   --> E0032-origin-negated.sisu:43:19
    |
 43 |     let b: i64 = -'c'
-   |            ---    ^^^
+   |            ---    ^^^ found `char`
    |            |
    |            declared as `i64` here
 
@@ -76,7 +76,7 @@ error[E0032]: expected `i64`, found `string`
    |               --- `n` is declared as `i64`
 47 | fn field() {
 48 |     let s = S(n: -"x")
-   |                   ^^^
+   |                   ^^^ found `string`
 
 error[E0032]: expected `i64`, found `string`
   --> E0032-origin-negated.sisu:53:18
@@ -85,13 +85,13 @@ error[E0032]: expected `i64`, found `string`
    |            --- `V` holds `i64`
 52 | fn payload() {
 53 |     let e = E.V(-"x")
-   |                  ^^^
+   |                  ^^^ found `string`
 
 error[E0032]: expected `i64`, found `string`
   --> E0032-origin-negated.sisu:60:14
    |
 60 |     pair(1, -"x")
-   |              ^^^
+   |              ^^^ found `string`
    |
   ::: E0032-origin-negated.sisu:56:21
    |
@@ -105,7 +105,7 @@ error[E0032]: expected `i64`, found `string`
    |                        --- `n` is declared as `i64`
 63 | fn generic_field() {
 64 |     let p = P(a: 1, n: -"x")
-   |                         ^^^
+   |                         ^^^ found `string`
 
 error[E0032]: expected `i64`, found `string`
   --> E0032-origin-negated.sisu:68:20
@@ -113,31 +113,31 @@ error[E0032]: expected `i64`, found `string`
 68 |     let b: i64? = -"x"
    |                    ^^^
 
-error[E0032]: expected `i8`, `i16`, `i32`, `i64`, `f32` or `f64`, found `string`
+error[E0032]: expected a signed integer or float, found `string`
   --> E0032-origin-negated.sisu:72:19
    |
 72 |     let xs = [1, -"x"]
    |                   ^^^
 
-error[E0032]: expected `i8`, `i16`, `i32`, `i64`, `f32` or `f64`, found `string`
+error[E0032]: expected a signed integer or float, found `string`
   --> E0032-origin-negated.sisu:76:19
    |
 76 |     let b: f64 = -"x"
    |                   ^^^
 
-error[E0032]: expected `i8`, `i16`, `i32`, `i64`, `f32` or `f64`, found `string`
+error[E0032]: expected a signed integer or float, found `string`
   --> E0032-origin-negated.sisu:80:18
    |
 80 |     let b: u8 = -"x"
    |                  ^^^
 
-error[E0032]: expected `i8`, `i16`, `i32`, `i64`, `f32` or `f64`, found `string`
+error[E0032]: expected a signed integer or float, found `string`
   --> E0032-origin-negated.sisu:84:33
    |
 84 |     let _a = if c { 1 } else { -"x" }
    |                                 ^^^
 
-error[E0032]: expected `i8`, `i16`, `i32`, `i64`, `f32` or `f64`, found `string`
+error[E0032]: expected a signed integer or float, found `string`
   --> E0032-origin-negated.sisu:87:37
    |
 87 |     let a = match k { 0 => 1; _ => -"x" }

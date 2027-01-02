@@ -105,7 +105,7 @@ error[E0032]: expected `[u8?]`, found `[i64?]`
    --> E0032-hint-blames-payload.sisu:107:24
     |
 107 |     let x: u8? = first([q, None])
-    |            ---         ^^^^^^^^^
+    |            ---         ^^^^^^^^^ found `[i64?]`
     |            |
     |            declared as `u8?` here
 

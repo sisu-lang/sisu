@@ -1,0 +1,24 @@
+error[E0053]: `greet` takes 2 arguments, found 1
+ --> E0053-missing-param.sisu:8:11
+  |
+8 |     print(greet("Ada"))
+  |           ^^^^^^^^^^^^
+  |
+ ::: E0053-missing-param.sisu:4:1
+  |
+4 | fn greet(name: string, times: i64) -> string {
+  | --------------------------------------------- defined here; missing `times: i64`
+
+error[E0053]: `greet` takes 2 arguments, found 3
+ --> E0053-missing-param.sisu:9:11
+  |
+9 |     print(greet("Ada", 2, 3))
+  |           ^^^^^^^^^^^^^^^^^^
+  |
+ ::: E0053-missing-param.sisu:4:1
+  |
+4 | fn greet(name: string, times: i64) -> string {
+  | --------------------------------------------- defined here
+
+sisu: 2 errors
+sisu: for more on a code, run `sisu explain <code>`: E0053

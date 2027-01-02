@@ -23,8 +23,8 @@ use super::{
 use super::{array, number, string};
 use crate::ast::{self, ExprKind};
 use crate::diagnostic::{
-    BlockBound, Code, Definition, Diagnostic, DiagnosticKind, MethodReceiver, ReceiverArgument,
-    Suggestion, TypeReceiver, alias, suggestion,
+    BlockBound, CalleeSignature, Code, Definition, Diagnostic, DiagnosticKind, MethodReceiver,
+    ReceiverArgument, Suggestion, TypeReceiver, alias, suggestion,
 };
 use crate::lang::{self, Dispatch};
 use crate::source::Span;
@@ -1406,6 +1406,7 @@ impl Checker<'_> {
                             want_max: None,
                             found: args.len(),
                             at: span,
+                            callee: None,
                         });
                         self.labels(args);
                         self.stray(args);
@@ -1747,6 +1748,7 @@ impl Checker<'_> {
                 want_max: None,
                 found: args.len(),
                 at: span,
+                callee: Some(self.callee_signature(func, args.len())),
             };
             return self.rejected(d.into(), args, ret);
         }
@@ -1813,6 +1815,7 @@ impl Checker<'_> {
                 want_max: None,
                 found: args.len(),
                 at: span,
+                callee: None,
             };
             return self.rejected(d.into(), args, Some(Type::STRING));
         }
@@ -1880,6 +1883,7 @@ impl Checker<'_> {
                 want_max: None,
                 found: args.len(),
                 at: span,
+                callee: None,
             };
             return Ok(self.rejected(d.into(), args, Some(Type::BOOL)));
         }
@@ -1952,7 +1956,8 @@ impl Checker<'_> {
         };
         let mut parts = MutParts::default();
         if param_list.len() != args.len() {
-            let reported = self.wrong_count(span, callee_name.to_string(), param_list.len(), args);
+            let reported =
+                self.wrong_count(span, callee_name.to_string(), param_list.len(), args, None);
             return Err(self.failed_call((None, true, reported), (Some(ret), 0, &[], &[]), &[]));
         }
         let params_opt: Vec<Option<Type>> = param_list.iter().copied().map(Some).collect();
@@ -2159,7 +2164,8 @@ impl Checker<'_> {
                 Some(ty) => self.method_name(ty, site.name.name.as_str()),
                 None => name,
             };
-            let reported = self.wrong_count(span, name, params.len(), args);
+            let callee = Some(self.callee_signature(func, args.len()));
+            let reported = self.wrong_count(span, name, params.len(), args, callee);
             return Err(self.failed_counted_call((ret, &declared, owner, &bounds), site, reported));
         }
         let checked = if declared.is_empty() {
@@ -2268,6 +2274,72 @@ impl Checker<'_> {
         format!("{}.{method}", self.type_name(self.table.default_open(ty)))
     }
 
+    /// Builds `CalleeSignature` for a declared function or method when a call passes `found`
+    /// arguments.
+    pub(super) fn callee_signature(&self, func: tir::FuncId, found: usize) -> CalleeSignature {
+        let sig = &self.signatures[func.0];
+        let missing = self.missing_params(
+            &sig.params,
+            &sig.modes,
+            &sig.param_names,
+            &sig.param_shown,
+            found,
+        );
+        CalleeSignature {
+            span: sig.header,
+            missing,
+        }
+    }
+
+    /// Builds `CalleeSignature` for an interface requirement when a call passes `found` arguments.
+    pub(super) fn requirement_signature(
+        &self,
+        req: &super::interface::RequirementInfo,
+        found: usize,
+    ) -> CalleeSignature {
+        let missing = self.missing_params(&req.params, &req.modes, &req.param_names, &[], found);
+        CalleeSignature {
+            span: req.span,
+            missing,
+        }
+    }
+
+    fn missing_params(
+        &self,
+        params: &[Option<Type>],
+        modes: &[ast::ParamMode],
+        names: &[ast::Ident],
+        shown: &[Option<std::rc::Rc<str>>],
+        found: usize,
+    ) -> Vec<String> {
+        if found >= params.len() {
+            return Vec::new();
+        }
+        params
+            .iter()
+            .zip(modes)
+            .zip(names)
+            .enumerate()
+            .skip(found)
+            .map(|(i, ((&param, &mode), ident))| {
+                let name = ident.name.as_str();
+                let mode = match mode {
+                    ast::ParamMode::Plain => "",
+                    ast::ParamMode::Mut => "mut ",
+                    ast::ParamMode::Move => "move ",
+                };
+                let ty = shown
+                    .get(i)
+                    .and_then(|s| s.as_deref().map(str::to_string))
+                    .or_else(|| param.map(|ty| self.type_name(ty)));
+                match ty {
+                    Some(ty) => format!("{mode}{name}: {ty}"),
+                    None => format!("{mode}{name}"),
+                }
+            })
+            .collect()
+    }
+
     /// A call at `span` of the method `name` that wants `want` arguments and has the wrong count:
     /// the count is the error, unless a comparison misread as a call explains it.
     pub(super) fn wrong_count(
@@ -2276,6 +2348,7 @@ impl Checker<'_> {
         name: String,
         want: usize,
         args: &[ast::Arg],
+        callee: Option<CalleeSignature>,
     ) -> Reported {
         self.stray(args);
         match self.misread_in(args) {
@@ -2286,6 +2359,7 @@ impl Checker<'_> {
                 want_max: None,
                 found: args.len(),
                 at: span,
+                callee,
             }),
         }
     }

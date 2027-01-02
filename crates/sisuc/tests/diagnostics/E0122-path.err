@@ -1,4 +1,4 @@
-error[E0122]: write `Color.Red`
+error[E0122]: Sisu writes `Color.Red`, not `Color::Red`
  --> E0122-path.sisu:7:18
   |
 7 |     let c = Color::Red

@@ -2,7 +2,7 @@ error[E0032]: expected `i64??`, found `i64`
  --> E0032-nested-optional.sisu:2:20
   |
 2 |     let x: i64?? = 5
-  |            -----   ^
+  |            -----   ^ found `i64`
   |            |
   |            declared as `i64??` here
   |

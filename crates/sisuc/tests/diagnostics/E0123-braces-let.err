@@ -1,4 +1,4 @@
-error[E0123]: write `Rect(w, h)`
+error[E0123]: patterns use `(` and `)`, not `{` and `}`
   --> E0123-braces-let.sisu:10:14
    |
 10 |     let Rect { w, h } = s else { return 0 }

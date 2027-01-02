@@ -3,6 +3,8 @@ error[E0032]: expected `string`, found `string?`
   |
 3 |     o += true
   |     ^
+  |
+  = help: unwrap the optional with `??`, `if let`, or `let ... else`
 
 error[E0032]: expected `string`, found `string?`
  --> E0032-join-label.sisu:5:5

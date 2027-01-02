@@ -541,6 +541,8 @@ fn an_e0130_fix_should_stay_after_an_arm_that_ends_in_a_closed_bracket_or_quote(
 enum Added {
     /// The fix adds this arm, which covers the value, and no E0130 is left.
     Covers(&'static str),
+    /// The fix adds all of these arms in order, and no E0130 is left.
+    CoversAll(&'static [&'static str]),
     /// The fix adds this arm, and the next missing value is the E0130 that is left.
     CoversThenMore(&'static str),
 }
@@ -557,7 +559,7 @@ enum Added {
     reason = "one row for each kind of missing value"
 )]
 fn an_e0130_fix_should_add_an_arm_that_covers_the_missing_value() {
-    use Added::{Covers, CoversThenMore};
+    use Added::{Covers, CoversAll, CoversThenMore};
     with_prelude();
     let shape = "enum Shape { Circle(r: f64); Rect(w: f64, h: f64); Point }\n";
     let rows: Vec<(&str, String, Added)> = vec![
@@ -594,7 +596,7 @@ fn an_e0130_fix_should_add_an_arm_that_covers_the_missing_value() {
         (
             "two variants",
             format!("{shape}fn f(s: Shape) -> i64 {{ match s {{ Circle(_) => 1 }} }}"),
-            CoversThenMore("Rect(_, _)"),
+            CoversAll(&["Rect(_, _)", "Point"]),
         ),
         (
             "none",
@@ -686,13 +688,19 @@ fn an_e0130_fix_should_add_an_arm_that_covers_the_missing_value() {
             red.push(format!("row `{row}`: no single E0130 with a single edit"));
             continue;
         };
-        let (pattern, more) = match added {
-            Covers(pattern) => (pattern, false),
-            CoversThenMore(pattern) => (pattern, true),
+        let (expected_arms, more): (Vec<String>, bool) = match added {
+            Covers(pattern) => (vec![format!("{pattern} => todo")], false),
+            CoversAll(patterns) => (
+                patterns.iter().map(|p| format!("{p} => todo")).collect(),
+                false,
+            ),
+            CoversThenMore(pattern) => (vec![format!("{pattern} => todo")], true),
         };
-        if arm != format!("{pattern} => todo") {
+        let actual_arms: Vec<&str> = arm.lines().map(str::trim).collect();
+        if actual_arms != expected_arms {
             red.push(format!(
-                "row `{row}`: the fix adds `{arm}`, wanted `{pattern} => todo`"
+                "row `{row}`: the fix adds `{arm}`, wanted `{}`",
+                expected_arms.join("\n")
             ));
             continue;
         }

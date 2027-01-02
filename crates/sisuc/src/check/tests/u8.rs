@@ -33,17 +33,12 @@ fn a_conversion_as_its_payload_should_get_help_and_no_fix() {
         assert!(d.help().is_some(), "{d:?}");
         assert_eq!(fixes(&src, &d), []);
     }
-    // Any other optional where its payload is expected has no such help: a name, a call of a
-    // function, and a conversion whose optional is not of the type expected.
+    // A plain optional where its payload is expected also gets unwrap help and no fix.
     for (src, found) in [
         ("fn f(m: u8?) {\n    let b: u8 = m\n}\nfn main() {}", "m"),
         (
             "fn g() -> u8? { 1 }\nfn f() {\n    let b: u8 = g()\n}\nfn main() {}",
             "g()",
-        ),
-        (
-            "fn f(n: i64) {\n    let b: char = u8(n)\n}\nfn main() {}",
-            "u8(n)",
         ),
     ] {
         let ds = diags(src);
@@ -52,8 +47,18 @@ fn a_conversion_as_its_payload_should_get_help_and_no_fix() {
         };
         assert_eq!(d.code(), Code::Mismatch, "{src}");
         assert_eq!(&src[d.span().range()], found, "{src}");
-        assert!(d.help().is_none(), "{src}");
+        assert!(d.help().is_some(), "{src}");
+        assert_eq!(fixes(src, d), [], "{src}");
     }
+    // A conversion whose optional is not of the type expected gets no unwrap help.
+    let src = "fn f(n: i64) {\n    let b: char = u8(n)\n}\nfn main() {}";
+    let ds = diags(src);
+    let [d] = ds.as_slice() else {
+        panic!("{src}: {ds:?}")
+    };
+    assert_eq!(d.code(), Code::Mismatch, "{src}");
+    assert_eq!(&src[d.span().range()], "u8(n)", "{src}");
+    assert!(d.help().is_none(), "{src}");
 }
 
 /// Optional and narrowing mismatches report E0032 without attaching an autofix.

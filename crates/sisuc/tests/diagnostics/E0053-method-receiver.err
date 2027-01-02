@@ -3,12 +3,16 @@ error[E0053]: `[U].contains` takes 1 argument, found 0
    |
 11 |     print(xs.contains())
    |           ^^^^^^^^^^^^^
+   |
+   = note: missing `x: T`
 
 error[E0053]: `i64.min` takes 1 argument, found 0
   --> E0053-method-receiver.sisu:21:11
    |
 21 |     print(n.min())
    |           ^^^^^^^
+   |
+   = note: missing `other: i64`
 
 error[E0053]: `f64.min` takes 1 argument, found 0
   --> E0053-method-receiver.sisu:23:11
@@ -33,18 +37,30 @@ error[E0053]: `[i64].contains` takes 1 argument, found 0
    |
 26 |     print([1].contains())
    |           ^^^^^^^^^^^^^^
+   |
+   = note: missing `x: T`
 
 error[E0053]: `Box<i64>.get` takes 1 argument, found 0
   --> E0053-method-receiver.sisu:28:11
    |
 28 |     print(b.get())
    |           ^^^^^^^
+   |
+  ::: E0053-method-receiver.sisu:3:5
+   |
+ 3 |     fn get(self, other: T) -> T { other }
+   |     ---------------------------- defined here; missing `other: T`
 
 error[E0053]: `Box<i64>.put` takes 1 argument, found 0
   --> E0053-method-receiver.sisu:29:11
    |
 29 |     print(b.put())
    |           ^^^^^^^
+   |
+  ::: E0053-method-receiver.sisu:7:5
+   |
+ 7 |     fn put(self, other: T) -> T { other }
+   |     ---------------------------- defined here; missing `other: T`
 
 error[E0053]: `[i64].push` takes 1 argument, found 0
   --> E0053-method-receiver.sisu:31:5

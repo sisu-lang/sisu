@@ -764,6 +764,7 @@ impl Checker<'_> {
                         want_max: None,
                         found: args.len(),
                         at: span,
+                        callee: None,
                     };
                     return Some(self.rejected(d.into(), args, Some(result)));
                 }
@@ -1057,6 +1058,7 @@ impl Checker<'_> {
                     want_max: None,
                     found: args.len(),
                     at: span,
+                    callee: None,
                 };
                 return self.rejected(d.into(), args, Some(ty));
             }
@@ -1085,6 +1087,7 @@ impl Checker<'_> {
                     want_max: None,
                     found: args.len(),
                     at: span,
+                    callee: None,
                 };
                 return self.rejected(d.into(), args, Some(Type::array(Type::U8)));
             }
@@ -1135,6 +1138,7 @@ impl Checker<'_> {
                 want_max: None,
                 found: args.len(),
                 at: span,
+                callee: None,
             };
             return self.rejected(d.into(), args, Some(result));
         }

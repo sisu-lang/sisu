@@ -66,13 +66,14 @@ pub(super) struct Report {
     pub(super) unreachable: Vec<Unreachable>,
 }
 
-/// A value no row matches.
+/// A value (or list of missing top-level enum variants) no row matches.
 pub(super) struct Missing {
-    /// The value, written as a pattern: `Mul(_, _)`, `10..=255`.
-    pub(super) pattern: String,
-    /// The first row with the value's variant at the top (an `|` by its first alternative with
-    /// it): that pattern's span, the pattern, and its payload, which is all of that variant it
-    /// covers.
+    /// One or more missing patterns, in declaration order: `["Green", "Blue"]`, `["Mul(_, _)"]`,
+    /// `["10..=255"]`.
+    pub(super) patterns: Vec<String>,
+    /// The first row with the first missing value's variant at the top (an `|` by its first
+    /// alternative with it): that pattern's span, the pattern, and its payload, which is all of
+    /// that variant it covers.
     pub(super) partly: Option<(Span, String, String)>,
     /// Whether a guarded row may not match the value.
     pub(super) guarded: bool,
@@ -150,17 +151,22 @@ pub(super) fn check(
     let missing = result.witness.map(|witness| {
         let top = solver.nodes[witness].pat;
         let partly = solver.partly(top, rows, &pats);
-        let (pattern, gap) = match (col, result.gap) {
-            (Col::Int(_) | Col::Char, Some((lo, hi))) => {
-                (print_range(lo, hi, col == Col::Char), true)
-            }
-            (Col::Str, _) => (solver.print(top), true),
-            _ => (solver.print(top), false),
+        let (patterns, gap, guarded) = if let Some((patterns, guarded)) = solver.root_missing {
+            (patterns, false, guarded)
+        } else {
+            let (pattern, gap) = match (col, result.gap) {
+                (Col::Int(_) | Col::Char, Some((lo, hi))) => {
+                    (print_range(lo, hi, col == Col::Char), true)
+                }
+                (Col::Str, _) => (solver.print(top), true),
+                _ => (solver.print(top), false),
+            };
+            (vec![pattern], gap, result.guarded)
         };
         Missing {
-            pattern,
+            patterns,
             partly,
-            guarded: result.guarded,
+            guarded,
             gap,
         }
     });
@@ -399,13 +405,15 @@ struct Frame {
     /// The witness first in constructor order so far: its child's order, the child, the
     /// child's witness, and its `guarded`.
     best: Option<(usize, usize, StackId, bool)>,
+    /// Every child with a witness at the root enum frame: `(order, child_index, witness, guarded)`.
+    root_missing: Vec<(usize, usize, StackId, bool)>,
     /// The intervals that reach the sentinel, with the `guarded` of their child.
     gaps: Vec<(i128, i128, bool)>,
 }
 
 impl Frame {
     /// Takes in what the child `next` found, and moves on to the next child.
-    fn feed(&mut self, solved: &Solved) {
+    fn feed(&mut self, solved: &Solved, record_all: bool) {
         let child = &self.children[self.next];
         // `Reach::Taken` keeps only the ends: renaming keeps the order, since a child's members
         // and the expanded rows' origins both ascend.
@@ -423,6 +431,10 @@ impl Frame {
         if let Some(witness) = solved.witness {
             if self.best.is_none_or(|(order, ..)| child.order < order) {
                 self.best = Some((child.order, self.next, witness, solved.guarded));
+            }
+            if record_all && matches!(self.col, Col::Enum(..)) {
+                self.root_missing
+                    .push((child.order, self.next, witness, solved.guarded));
             }
             if child.bucket && !self.intervals.is_empty() {
                 let (lo, hi) = self.intervals[child.order];
@@ -483,6 +495,9 @@ struct Solver<'a> {
     /// Each matrix solved so far whose rows or children's rows took an alternative's values, in
     /// the order they were solved, so a matrix comes after every child.
     taken: Vec<Taken>,
+    /// All missing top-level enum patterns from the root frame, in declaration order, with
+    /// whether any missing variant was only matched by a guarded arm.
+    root_missing: Option<(Vec<String>, bool)>,
 }
 
 /// Puts the expanded row `e` into the bucket of the constructor `key`, which comes `order`th,
@@ -543,6 +558,7 @@ impl<'a> Solver<'a> {
             defaults: FxHashMap::default(),
             reached: FxHashSet::default(),
             taken: Vec::new(),
+            root_missing: None,
         }
     }
 
@@ -861,15 +877,17 @@ impl Solver<'_> {
         let mut done = self.start(rows, &mut frames);
         loop {
             if let Some(solved) = done.take() {
+                let is_root = frames.len() == 1 && self.witness;
                 let Some(top) = frames.last_mut() else {
                     return solved;
                 };
-                top.feed(&solved);
+                top.feed(&solved, is_root);
             }
             let top = frames.last().expect("a frame should wait for its children");
             if top.next == top.children.len() {
                 let frame = frames.pop().expect("a frame should wait for its children");
-                done = Some(self.finish(frame));
+                let is_root = frames.is_empty();
+                done = Some(self.finish(frame, is_root));
             } else {
                 let rows = self.child_rows(top);
                 done = self.start(rows, &mut frames);
@@ -1046,6 +1064,7 @@ impl Solver<'_> {
             children,
             next: 0,
             best: None,
+            root_missing: Vec::new(),
             gaps: Vec::new(),
         }
     }
@@ -1120,7 +1139,15 @@ impl Solver<'_> {
 
     /// What `frame`, all of whose children are solved, says; also kept for its rows. Each
     /// alternative its expanded rows reached is recorded.
-    fn finish(&mut self, mut frame: Frame) -> Rc<Solved> {
+    fn finish(&mut self, mut frame: Frame, is_root: bool) -> Rc<Solved> {
+        if is_root
+            && self.witness
+            && let Col::Enum(enum_id, _) = frame.col
+            && !frame.root_missing.is_empty()
+            && frame.children.len() > 1
+        {
+            self.record_root_enum_missing(enum_id, &frame);
+        }
         let witness = frame.best.map(|(order, child, witness, _)| {
             if !self.witness {
                 return witness;
@@ -1211,6 +1238,59 @@ impl Solver<'_> {
         });
         self.memo.insert(frame.rows, Rc::clone(&solved));
         solved
+    }
+
+    /// Collects all missing top-level variants for a non-empty enum `match` at the root frame, in
+    /// variant declaration order, without adding solver `STEPS`.
+    fn record_root_enum_missing(&mut self, enum_id: usize, frame: &Frame) {
+        let variants = &self.enums[enum_id].variants;
+        let mut mentioned = vec![false; variants.len()];
+        for child in &frame.children {
+            if child.bucket {
+                mentioned[child.order] = true;
+            }
+        }
+        let mut by_variant: Vec<Option<String>> = vec![None; variants.len()];
+        let mut default_missing = false;
+        let mut guarded = false;
+        for &(order, child_idx, witness, child_guarded) in &frame.root_missing {
+            guarded |= child_guarded;
+            if frame.children[child_idx].bucket {
+                let count = variants[order].fields.len();
+                let mut fields = Vec::with_capacity(count);
+                let mut rest = witness;
+                for _ in 0..count {
+                    let node = self.nodes[rest];
+                    fields.push(self.print(node.pat));
+                    rest = node.tail;
+                }
+                let name = &variants[order].name;
+                let text = if fields.is_empty() {
+                    name.clone()
+                } else {
+                    format!("{name}({})", fields.join(", "))
+                };
+                by_variant[order] = Some(text);
+            } else {
+                default_missing = true;
+            }
+        }
+        if default_missing {
+            for (v, variant) in variants.iter().enumerate() {
+                if !mentioned[v] {
+                    let name = &variant.name;
+                    let text = if variant.fields.is_empty() {
+                        name.clone()
+                    } else {
+                        let wilds = vec!["_"; variant.fields.len()].join(", ");
+                        format!("{name}({wilds})")
+                    };
+                    by_variant[v] = Some(text);
+                }
+            }
+        }
+        let patterns: Vec<String> = by_variant.into_iter().flatten().collect();
+        self.root_missing = Some((patterns, guarded));
     }
 }
 
@@ -1470,7 +1550,7 @@ mod tests {
                 "{decls}\nfn t(e: Expr, i: i64, u: u8, c: char, b: bool, s: string, n: Name, o: i64?, sh: Shape?, oo: i64??, h: Holder, p: Pair) -> i64 {{\n    match {scrutinee} {{\n{arms}        _ => 0\n    }}\n}}"
             );
             let missing = report(&src).missing.expect("the arms should miss a value");
-            assert_eq!(missing.pattern, pattern, "{src}");
+            assert_eq!(missing.patterns[0], pattern, "{src}");
             let texts = missing
                 .partly
                 .as_ref()
@@ -1518,5 +1598,44 @@ mod tests {
         assert_eq!(u64_split, [(0, u64_max - 1), (u64_max, u64_max)]);
         assert_eq!(i8_split, [(-128, -1), (0, 127)]);
         assert_eq!(i64_full, [(i128::from(i64::MIN), i128::from(i64::MAX))]);
+    }
+
+    #[test]
+    fn non_exhaustive_enum_should_list_all_missing_top_level_variants() {
+        let decls = "enum Color {\n    Red\n    Green\n    Blue\n    Yellow\n}\nenum Expr {\n    Num(i64)\n    Add(Expr, Expr)\n    Mul(Expr, Expr)\n}\nenum Flag {\n    On(bool)\n    Off\n}\nfn main() {}";
+        let color_src = format!(
+            "{decls}\nfn t(c: Color) -> i64 {{\n    match c {{\n        Red => 1\n        _ => 0\n    }}\n}}"
+        );
+        let missing = report(&color_src)
+            .missing
+            .expect("color match misses variants");
+        assert_eq!(missing.patterns, ["Green", "Blue", "Yellow"]);
+        assert!(!missing.guarded);
+
+        let expr_src = format!(
+            "{decls}\nfn t(e: Expr) -> i64 {{\n    match e {{\n        Num(_) => 1\n        _ => 0\n    }}\n}}"
+        );
+        let missing = report(&expr_src)
+            .missing
+            .expect("expr match misses variants");
+        assert_eq!(missing.patterns, ["Add(_, _)", "Mul(_, _)"]);
+
+        let partial_src = format!(
+            "{decls}\nfn t(f: Flag) -> i64 {{\n    match f {{\n        On(true) => 1\n        _ => 0\n    }}\n}}"
+        );
+        let missing = report(&partial_src)
+            .missing
+            .expect("flag match misses variants");
+        assert_eq!(missing.patterns, ["On(false)", "Off"]);
+        assert!(missing.partly.is_some());
+
+        let guarded_src = format!(
+            "{decls}\nfn t(c: Color, b: bool) -> i64 {{\n    match c {{\n        Red if b => 1\n        _ => 0\n    }}\n}}"
+        );
+        let missing = report(&guarded_src)
+            .missing
+            .expect("guarded match misses variants");
+        assert_eq!(missing.patterns, ["Red", "Green", "Blue", "Yellow"]);
+        assert!(missing.guarded);
     }
 }

@@ -1,4 +1,4 @@
-error[E0132]: write `0..n`
+error[E0132]: Sisu uses `..` for exclusive ranges, not `..<`
  --> E0132.sisu:3:15
   |
 3 |     for i in 0..<n {

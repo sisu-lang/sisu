@@ -84,7 +84,7 @@ sisu: panic at example.sisu:3:18: array length is negative
 
 ## Indexes
 
-`xs[i]` is the element at the index `i` ([Indexes](expressions.md#indexes)). The index is an `i64`. An index that is negative, or not less than the length, stops the program with a panic.
+`xs[i]` is the element at the index `i` ([Indexes](expressions.md#indexes)). The index is an `i64`. A literal negative index such as `xs[-1]` is a compile error ([E0132](../diagnostics/E0132.md)). At run time, an index that is negative, or not less than the length, stops the program with a panic.
 
 An assignment `xs[i] = value` replaces an element. The array must be in a place that can change, such as a `let mut` binding or a field of one ([Assignment](statements.md#assignment)).
 

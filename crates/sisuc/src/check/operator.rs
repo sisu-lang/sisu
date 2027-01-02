@@ -13,7 +13,7 @@ use super::{
 };
 use crate::ast::{self, CompareOp, ExprKind};
 use crate::diagnostic::{
-    Diagnostic, DiagnosticKind, Expected, JoinFormName, NegatedHelp, NoValueCause,
+    Diagnostic, DiagnosticKind, Expected, JoinFormName, NegatedHelp, NoValueCause, OptionalUnwrap,
 };
 use crate::lang::{self, Dispatch};
 use crate::number::{FloatType, IntType, NumberType};
@@ -338,7 +338,7 @@ impl Checker<'_> {
                 .map(|got| self.normalize_concrete(self.table.default_open(got)))
                 .filter(|&got| got != Type::CHAR && !NEGATABLE.contains(&payload(got)))
         {
-            let d = self.takes_mismatch(operand.span, NEGATABLE, got);
+            let d = self.takes_mismatch(operand.span, Expected::SignedNumber, got);
             let reported = self.diagnostics.error(d);
             return Ok((want, (Err(Poisoned::untyped(reported)), true)));
         }
@@ -1251,7 +1251,7 @@ impl Checker<'_> {
                 if !self.kind_rules(operands, (&mut checked, &own), operator, op, true)
                     && checked.iter().all(Result::is_ok)
                 {
-                    let d = self.takes_mismatch(operands[0].span, operator.takes(), closed);
+                    let d = self.takes_mismatch(operands[0].span, operator.expected(), closed);
                     let reported = self.diagnostics.error(d);
                     checked[0] = Err(Poisoned::untyped(reported));
                 }
@@ -1537,7 +1537,7 @@ impl Checker<'_> {
             if let Some(place) =
                 typed(0).filter(|&t| operator.compound() && payload(t) != Type::STRING)
             {
-                let d = self.takes_mismatch(operands[0].span, operator.takes(), place);
+                let d = self.takes_mismatch(operands[0].span, operator.expected(), place);
                 checked[0] = Err(Poisoned::untyped(self.diagnostics.error(d)));
                 return true;
             }
@@ -1591,7 +1591,7 @@ impl Checker<'_> {
                 self.operand_mismatch(operands[i], &mut checked[i], (payload(got), got));
                 reported = true;
             } else if arithmetic && !taken && !reported {
-                let d = self.takes_mismatch(operands[i].span, operator.takes(), got);
+                let d = self.takes_mismatch(operands[i].span, operator.expected(), got);
                 checked[i] = Err(Poisoned::untyped(self.diagnostics.error(d)));
                 reported = true;
             }
@@ -1752,18 +1752,16 @@ impl Checker<'_> {
         typed(span, Type::BOOL, l_mismatched || r_mismatched, kind)
     }
 
-    /// "expected `takes`, found `got`" at `at`: the types an operator takes, `got` not among them.
-    /// A comparison also takes `unit`, which `units_compared` checks apart from the others.
-    pub(super) fn takes_mismatch(&self, at: Span, takes: &[Type], got: Type) -> Diagnostic {
-        let unit = (takes == Operator::Compare.takes()).then_some(Type::UNIT);
-        let listed = takes.iter().copied().chain(unit);
+    /// "expected `want`, found `got`" at `at`: the kind of type an operator takes, `got` not among
+    /// them.
+    pub(super) fn takes_mismatch(&self, at: Span, want: Expected, got: Type) -> Diagnostic {
         DiagnosticKind::Mismatch {
-            want: Expected::Types(listed.map(|ty| self.type_name(ty)).collect()),
+            want,
             got: self.open_name(got),
             at,
             origin: None,
             fix: None,
-            conversion: false,
+            optional_unwrap: OptionalUnwrap::None,
             layers: false,
             same_iterator_name: false,
         }
@@ -3123,7 +3121,7 @@ impl Checker<'_> {
                 {
                     self.mismatch(rhs_span, None, l, Type::STRING, Origin::None)
                 } else if payload(l) != Type::STRING {
-                    self.takes_mismatch(lhs_span, operator.takes(), l)
+                    self.takes_mismatch(lhs_span, operator.expected(), l)
                 } else if l != Type::STRING {
                     self.mismatch(lhs_span, None, Type::STRING, l, Origin::None)
                 } else {
@@ -3147,7 +3145,7 @@ impl Checker<'_> {
                 let d = if ty != base && operator.takes().contains(&base) {
                     self.mismatch(span, None, base, ty, Origin::None)
                 } else {
-                    self.takes_mismatch(span, operator.takes(), ty)
+                    self.takes_mismatch(span, operator.expected(), ty)
                 };
                 self.diagnostics.error(d);
                 return;
@@ -3614,7 +3612,7 @@ impl Checker<'_> {
                         let d = if resolved != base && operator.takes().contains(&base) {
                             self.mismatch(lhs_span, None, base, resolved, Origin::None)
                         } else {
-                            self.takes_mismatch(lhs_span, operator.takes(), resolved)
+                            self.takes_mismatch(lhs_span, operator.expected(), resolved)
                         };
                         self.diagnostics.error(d);
                     }
@@ -3645,7 +3643,7 @@ impl Checker<'_> {
                         } else if resolved != base && NEGATABLE.contains(&base) {
                             self.mismatch(operand_span, None, base, resolved, Origin::None)
                         } else {
-                            self.takes_mismatch(operand_span, NEGATABLE, resolved)
+                            self.takes_mismatch(operand_span, Expected::SignedNumber, resolved)
                         };
                         self.diagnostics.error(d);
                     }
@@ -4940,6 +4938,17 @@ impl Operator {
             Operator::Compare => JoinForm::Compare,
             op if op.compound() => JoinForm::Compound { assigned: 0 },
             _ => JoinForm::Operator,
+        }
+    }
+
+    /// The expectation wording for a mismatch on this operator.
+    pub(super) fn expected(self) -> Expected {
+        match self {
+            Operator::Plus { .. } => Expected::NumberOrString,
+            Operator::Arithmetic { .. } => Expected::Number,
+            Operator::Compare => {
+                unreachable!("`takes_mismatch` should only run for arithmetic and `+` operators")
+            }
         }
     }
 

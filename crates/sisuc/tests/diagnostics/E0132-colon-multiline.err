@@ -1,4 +1,4 @@
-error[E0132]: use `..` for a range slice, not `:`
+error[E0132]: Sisu uses `..` for slices, not `:`
  --> E0132-colon-multiline.sisu:7:10
   |
 7 |     """[0:1]
@@ -16,7 +16,7 @@ error[E0132]: Sisu has no negative index
 10 |     """[-1:]
    |         ^^
 
-error[E0132]: use `..` for a range slice, not `:`
+error[E0132]: Sisu uses `..` for slices, not `:`
   --> E0132-colon-multiline.sisu:15:17
    |
 15 |     } else { 1 }:2]

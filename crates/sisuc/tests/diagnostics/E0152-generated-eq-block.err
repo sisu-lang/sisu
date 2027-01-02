@@ -4,7 +4,7 @@ error[E0152]: `Dir` does not meet `Eq`
 15 | extend Dir: Eq {
    |             ^^
    |
-   = help: fn eq(self, other: Self) -> bool
+   = help: add `fn eq(self, other: Self) -> bool`
 
 error[E0152]: `helper` is not a requirement of `Eq`
   --> E0152-generated-eq-block.sisu:16:8
@@ -20,7 +20,7 @@ error[E0152]: `Held` does not meet `Eq`
 19 | extend Held: Eq {
    |              ^^ `Held` gets no generated `Eq`, since `any Display` has none
    |
-   = help: fn eq(self, other: Self) -> bool
+   = help: add `fn eq(self, other: Self) -> bool`
 
 error[E0152]: `helper` is not a requirement of `Eq`
   --> E0152-generated-eq-block.sisu:20:8

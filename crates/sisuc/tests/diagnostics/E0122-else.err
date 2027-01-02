@@ -1,4 +1,4 @@
-error[E0122]: write `_`
+error[E0122]: Sisu uses `_` for a catch-all arm, not `else`
  --> E0122-else.sisu:9:9
   |
 9 |         else => 0

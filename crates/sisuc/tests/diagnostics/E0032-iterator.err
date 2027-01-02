@@ -4,7 +4,7 @@ error[E0032]: expected `<iterator of i64>`, found `<iterator of i64>`
 6 |     let mut it = xs.filter(x => x > 0)
   |             -- `it` has the type `<iterator of i64>`
 7 |     it = xs.map(x => x)
-  |          ^^^^^^^^^^^^^^
+  |          ^^^^^^^^^^^^^^ found `<iterator of i64>`
   |
   = help: each iterator method returns its own type, so one variable cannot hold both
 
