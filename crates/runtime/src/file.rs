@@ -4,6 +4,7 @@ use alloc::ffi::CString;
 use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
+use core::ffi::CStr;
 use core::fmt;
 
 use crate::os::{self, OsError};
@@ -97,6 +98,26 @@ fn record_error(error: OsError) -> i64 {
     status
 }
 
+/// Reads all bytes from `fd` into `out`, retrying `EINTR`.
+fn read_all_fd(fd: i32, out: &mut Vec<u8>) -> Result<(), OsError> {
+    let mut buf = [0_u8; 8192];
+    loop {
+        let n = os::read_fd(fd, &mut buf)?;
+        if n == 0 {
+            return Ok(());
+        }
+        out.extend_from_slice(&buf[..n]);
+    }
+}
+
+/// Reads all bytes from `path`.
+fn read_file_bytes(path: &CStr) -> Result<Vec<u8>, OsError> {
+    let fd = os::open_read(path)?;
+    let mut out = Vec::new();
+    read_all_fd(fd.as_raw_fd(), &mut out)?;
+    Ok(out)
+}
+
 fn store(read: Result<Vec<u8>, OsError>) -> i64 {
     match read {
         Ok(bytes) => match String::from_utf8(bytes) {
@@ -158,7 +179,7 @@ pub unsafe extern "C" fn sisu_file_read(path: *const u8, len: usize) -> i64 {
             return OTHER;
         }
     };
-    store(os::read_file_bytes(&path))
+    store(read_file_bytes(&path))
 }
 
 /// Writes `text` to the file at `path`, creating or truncating it, and returns the same status

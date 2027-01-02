@@ -1,6 +1,8 @@
-//! Minimal POSIX OS helpers for the `#![no_std]` runtime.
+//! Minimal zero-allocation POSIX OS helpers for the `#![no_std]` runtime.
+//!
+//! Keep this module free of `alloc`: `lib.rs` calls `write_all_fd` from zero-alloc output paths,
+//! and any `alloc` symbol in this CGU pulls the heap allocator into non-allocating binaries.
 
-use alloc::vec::Vec;
 use core::ffi::CStr;
 use core::fmt;
 
@@ -185,26 +187,6 @@ pub(crate) fn open_read(path: &CStr) -> Result<OwnedFd, OsError> {
     }
 }
 
-/// Reads all bytes from `fd` into `out`, retrying `EINTR`.
-pub(crate) fn read_all_fd(fd: i32, out: &mut Vec<u8>) -> Result<(), OsError> {
-    let mut buf = [0_u8; 8192];
-    loop {
-        let n = read_fd(fd, &mut buf)?;
-        if n == 0 {
-            return Ok(());
-        }
-        out.extend_from_slice(&buf[..n]);
-    }
-}
-
-/// Reads all bytes from `path`.
-pub(crate) fn read_file_bytes(path: &CStr) -> Result<Vec<u8>, OsError> {
-    let fd = open_read(path)?;
-    let mut out = Vec::new();
-    read_all_fd(fd.as_raw_fd(), &mut out)?;
-    Ok(out)
-}
-
 /// Opens `path` for writing, creating or truncating it, retrying `EINTR`.
 pub(crate) fn open_trunc(path: &CStr) -> Result<OwnedFd, OsError> {
     let flags = libc::O_WRONLY | libc::O_CREAT | libc::O_TRUNC | libc::O_CLOEXEC;
@@ -289,12 +271,11 @@ mod tests {
     #[cfg(not(miri))]
     #[test]
     fn os_helpers_should_report_errors_for_invalid_fd_and_empty_path() {
-        use super::{dup, open_read, open_trunc, read_fd, read_file_bytes, write_file_bytes};
+        use super::{dup, open_read, open_trunc, read_fd, write_file_bytes};
         assert_eq!(dup(-1).unwrap_err(), OsError(libc::EBADF));
         let mut buf = [0_u8; 8];
         assert_eq!(read_fd(-1, &mut buf).unwrap_err(), OsError(libc::EBADF));
         assert_eq!(open_read(c"").unwrap_err(), OsError(libc::ENOENT));
-        assert_eq!(read_file_bytes(c"").unwrap_err(), OsError(libc::ENOENT));
         assert_eq!(open_trunc(c"").unwrap_err(), OsError(libc::ENOENT));
         assert_eq!(
             write_file_bytes(c"", b"x").unwrap_err(),
