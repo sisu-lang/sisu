@@ -30,7 +30,7 @@ use crate::conformance::RESOLVE_ALL_CALLS;
 use crate::diagnostic::Severity;
 use crate::front_end::{PRELUDE_SOURCE, front_end, prelude_program};
 use crate::lang::STRING_CHAIN_LINKS;
-use crate::mir::{BORROW_ADAPTER_COPIES, TAIL_ARGUMENTS, VALUE_THUNK_COPIES};
+use crate::mir::{BORROW_ADAPTER_COPIES, PRELUDE_OPERANDS, TAIL_ARGUMENTS, VALUE_THUNK_COPIES};
 use crate::number::{FloatType, IntType, NumberType};
 use crate::symbol::Symbol;
 use crate::types::{Type, TypeKind};
@@ -9227,6 +9227,7 @@ const LOWERING_POINTS: &[&str] = &[
     "tail argument",
     "owned move-only value thunk",
     "borrow adapter",
+    "prelude operand",
 ];
 
 /// The key that marks `point` of `LOWERING_POINTS`.
@@ -9244,6 +9245,7 @@ fn lowered(source: &str) -> FxHashSet<&'static str> {
     LEN_WORDS.set(0);
     VALUE_THUNK_COPIES.set(0);
     BORROW_ADAPTER_COPIES.set(0);
+    PRELUDE_OPERANDS.set(0);
     let (program, diagnostics) = crate::front_end::checked(source);
     let program = program.unwrap_or_else(|| panic!("{diagnostics:?}\n{source}"));
     let program = crate::mono::instantiate(program).unwrap_or_else(|found| panic!("{found:?}"));
@@ -9282,6 +9284,7 @@ fn lowered(source: &str) -> FxHashSet<&'static str> {
         ("tail argument", TAIL_ARGUMENTS.get() > 0),
         ("owned move-only value thunk", VALUE_THUNK_COPIES.get() > 0),
         ("borrow adapter", BORROW_ADAPTER_COPIES.get() > 0),
+        ("prelude operand", PRELUDE_OPERANDS.get() > 0),
     ] {
         if hit {
             marked.insert(point);
@@ -9606,6 +9609,47 @@ fn main() {
     let w1 = GapBorrowWrap(b: GapBorrowShow(name: "x" + if on { "y" } else { "z" }))
     let w2 = GapBorrowWrap(b: GapBorrowShow(name: "x" + if on { "y" } else { "z" }))
     print("{w1} {w1 == w2}")
+}"#
+            .to_string(),
+            &[],
+        ),
+        (
+            "mut self dynamic call with a non-simple argument after a move-only read reaches prelude_operand",
+            r#"struct GapMoveFile: NoCopy {
+    name: string
+}
+interface GapAcc {
+    fn add(mut self, f: GapMoveFile, move s: string)
+}
+struct GapAccVal: GapAcc {
+    buf: string
+    fn add(mut self, f: GapMoveFile, move s: string) { self.buf += f.name + s }
+}
+fn main() {
+    let on = [1].len() == 1
+    let f = GapMoveFile(name: "f")
+    let mut acc: any GapAcc = GapAccVal(buf: "")
+    acc.add(f, "a" + if on { "b" } else { "c" })
+}"#
+            .to_string(),
+            &["prelude operand"],
+        ),
+        (
+            "mut self dynamic call with a literal argument after a move-only read does not reach prelude_operand",
+            r#"struct GapMoveFile: NoCopy {
+    name: string
+}
+interface GapAcc {
+    fn add(mut self, f: GapMoveFile, move s: string)
+}
+struct GapAccVal: GapAcc {
+    buf: string
+    fn add(mut self, f: GapMoveFile, move s: string) { self.buf += f.name + s }
+}
+fn main() {
+    let f = GapMoveFile(name: "f")
+    let mut acc: any GapAcc = GapAccVal(buf: "")
+    acc.add(f, "ab")
 }"#
             .to_string(),
             &[],

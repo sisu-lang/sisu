@@ -882,6 +882,13 @@ struct GapOwnShow: Display, Eq {
 }
 struct GapOwnWrap {
     b: GapOwnShow
+}
+interface GapAcc {
+    fn add(mut self, f: GapMoveFile, move s: string)
+}
+struct GapAccVal: GapAcc {
+    buf: string
+    fn add(mut self, f: GapMoveFile, move s: string) { self.buf += f.name + s }
 }"#;
 
 impl Gen<'_> {
@@ -3395,6 +3402,8 @@ fn fail_let_else(n: i64) -> i64 {
     ///   - `gap_tail`: a self call in tail position that passes a named argument;
     ///   - `gap_move_show`: a function value that wraps an owned move-only parameter;
     ///   - `GapOwnShow`: written `Display` and `Eq` methods that own a counted parameter;
+    ///   - `GapAcc`: a `mut self` `any` call with a non-simple owned argument after a move-only
+    ///     read (`prelude_operand`);
     /// - a `never` part of a string, as a statement on a branch that does not run;
     /// - the forms of joins and of type inference, each for a function that `tests/run`
     ///   reaches and no drawn rule does (`make fuzz-gaps`). Each has a point in `GAP_POINTS`
@@ -3577,6 +3586,7 @@ fn fail_let_else(n: i64) -> i64 {
         }
         calls.push("let mut gpm = [GapPushMut(n: 0)]; gpm[0].push(1); let _ = gpm[0].n");
         calls.push("let mut gap_opts: [[i64]?] = [[1]]; gap_opts[0]?.push(2); let _ = gap_opts[0]");
+        calls.push("let gap_acc_f = GapMoveFile(name: \"f\"); let mut gap_acc: any GapAcc = GapAccVal(buf: \"\"); gap_acc.add(gap_acc_f, \"a\" + if gap_on { \"b\" } else { \"c\" })");
         calls.gap = first..calls.lines.len();
     }
 

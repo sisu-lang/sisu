@@ -71,6 +71,8 @@ check/generic.rs	<sisuc::check::generic::Bindings>::bind_all
 check/generic.rs	<sisuc::check::generic::DeferredCheck>::pending_watches_mut
 check/generic.rs	<sisuc::check::generic::origins::Origins>::raw
 check/infer.rs	<sisuc::check::infer::KahnRootKey as core::cmp::PartialEq>::eq
+check/infer.rs	<sisuc::check::infer::KahnRootKey as core::hash::Hash>::hash
+check/infer.rs	<sisuc::check::infer::Table>::default_numeric_ty
 check/infer.rs	<sisuc::check::infer::Table>::find_root
 check/infer.rs	<sisuc::check::infer::Table>::obligation_info
 check/infer.rs	<sisuc::check::infer::Table>::pair_reported_open
@@ -102,8 +104,11 @@ check/infer/defaulting.rs	<sisuc::check::infer::Table>::open_open_assocs_in
 check/infer/defaulting.rs	<sisuc::check::infer::Table>::walk_assoc_roots
 check/infer/defaulting.rs	<sisuc::check::infer::defaulting::GenericPatTrie>::insert
 check/infer/defaulting.rs	<sisuc::check::infer::defaulting::GenericPatTrie>::query
+check/infer/resolve.rs	<sisuc::check::infer::Table>::holds_open_any
 check/infer/resolve.rs	<sisuc::check::infer::Table>::mark_local
 check/infer/shape.rs	<sisuc::check::infer::shape::PendingWatches>::advance_after_settled
+check/infer/shape.rs	sisuc::check::infer::shape::outside_roots
+check/infer/shape.rs	sisuc::check::infer::shape::push_outside_roots
 check/join.rs	<sisuc::check::Checker>::collect_deferred_join_types
 check/join.rs	<sisuc::check::Checker>::drain_final_events
 check/join.rs	<sisuc::check::Checker>::drain_final_unions
@@ -124,13 +129,17 @@ check/join.rs	<sisuc::check::join::FinalKahn>::next_gen
 check/join.rs	<sisuc::check::join::FinalKahn>::promote
 check/join.rs	<sisuc::check::join::FinalKahn>::push_ready
 check/join.rs	<sisuc::check::join::FinalKahn>::reblock_if_produced
+check/join.rs	<sisuc::check::join::FinalKahn>::register_or_update_producer
 check/join.rs	<sisuc::check::join::FinalKahn>::repromote
 check/join.rs	<sisuc::check::join::FinalKahn>::retire
 check/join.rs	<sisuc::check::join::FinalKahn>::set_live_ob
 check/join.rs	<sisuc::check::join::FinalKahn>::suspend
 check/join.rs	<sisuc::check::join::RetiredSet>::insert
+check/join.rs	sisuc::check::join::cached_open_roots
 check/join.rs	sisuc::check::join::dedup_deferred_join_types
+check/join.rs	sisuc::check::join::ensure_cached_open_roots
 check/join.rs	sisuc::check::join::pick_held_watch_root
+check/join.rs	sisuc::check::join::pick_watch_root_from
 check/join.rs	sisuc::check::join::wrap_descent
 check/mut_args.rs	<sisuc::check::Checker>::defer_mut_arg
 check/mut_args.rs	<sisuc::check::Checker>::report_mut_arg

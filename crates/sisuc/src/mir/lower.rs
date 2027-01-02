@@ -1586,6 +1586,8 @@ impl<'a> Lowering<'a> {
     }
 
     fn prelude_operand(&mut self, t: LocalId) -> Operand {
+        #[cfg(test)]
+        PRELUDE_OPERANDS.set(PRELUDE_OPERANDS.get() + 1);
         let ty = self.locals[t.0].ty;
         if self.locals[t.0].counted {
             let copy = self.temp(ty);
@@ -4921,6 +4923,9 @@ thread_local! {
     /// How many projections the copies of a write path have taken (`copy_place`, from
     /// `Lowering::walk`) on this thread.
     pub(super) static PATH_COPIES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    /// How many dynamic or function-value prelude operands `Lowering::prelude_operand` has built
+    /// on this thread.
+    pub(crate) static PRELUDE_OPERANDS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
 /// A copy of `place`, which a statement of a write path holds. In a test it counts the projections

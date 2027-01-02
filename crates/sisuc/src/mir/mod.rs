@@ -94,7 +94,7 @@ mod reuse;
 pub(crate) use adapt::{BORROW_ADAPTER_COPIES, VALUE_THUNK_COPIES};
 pub(crate) use elaborate::flagged;
 #[cfg(test)]
-pub(crate) use lower::lower;
+pub(crate) use lower::{PRELUDE_OPERANDS, lower};
 #[cfg(test)]
 pub(crate) use params::TAIL_ARGUMENTS;
 pub(crate) use params::cleanup;
