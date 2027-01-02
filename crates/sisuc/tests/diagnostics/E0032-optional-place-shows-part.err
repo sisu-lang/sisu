@@ -9,6 +9,8 @@ error[E0032]: expected `Two<string, string>?`, found `Two<i64, string>`
    |
 12 |     sk(wk().mkb(), "s")
    |        ^^^^^^^^^^  --- this argument gives `T` the type `string`
+   |        |
+   |        found `Two<i64, string>`
 
 sisu: 2 errors
 sisu: for more on a code, run `sisu explain <code>`: E0032

@@ -9,7 +9,8 @@ use super::reports::Reported;
 use super::{Checked, Checker, Declared, Expectation, Misfit, Origin, Poisoned, type_of};
 use crate::ast;
 use crate::diagnostic::{
-    Definition, Diagnostic, DiagnosticKind, Expected, IndexUsage, Literal, UnwrapHelp,
+    Definition, Diagnostic, DiagnosticKind, Expected, IndexUsage, Literal, OptionalUnwrap,
+    UnwrapHelp,
 };
 use crate::source::Span;
 use crate::tir::{self, Type, TypeKind};
@@ -384,7 +385,7 @@ impl Checker<'_> {
                 at: span,
                 origin: self.origin_fact(expected.origin()),
                 fix: None,
-                conversion: false,
+                optional_unwrap: OptionalUnwrap::None,
                 layers: false,
                 same_iterator_name: false,
             },
@@ -595,7 +596,7 @@ impl Checker<'_> {
             } else {
                 Origin::None
             };
-            let (index, mismatched) = if raw_failed {
+            let (settled_index, mismatched) = if raw_failed {
                 self.table.close_held(close_mark);
                 (raw_index, true)
             } else {
@@ -612,7 +613,17 @@ impl Checker<'_> {
                 self.table.close_held(close_mark);
                 settled
             };
-            return self.finish_index(span, checked, index, element, optional, mismatched, report);
+            return self.finish_index(
+                span,
+                base,
+                index,
+                checked,
+                settled_index,
+                element,
+                optional,
+                mismatched,
+                report,
+            );
         }
         let (element, report) = self.element(base, (base_ty, checked.is_err()), IndexUsage::Read);
         // A base with no element, such as a string, takes no `i64` index either.
@@ -621,7 +632,7 @@ impl Checker<'_> {
         } else {
             Origin::None
         };
-        let (index, mismatched) = self.with_expr_flags(
+        let (checked_index, mismatched) = self.with_expr_flags(
             |f| {
                 // The index is not part of the chain that it ends.
                 f.indexed = false;
@@ -629,7 +640,17 @@ impl Checker<'_> {
             },
             |c| c.operand(index, Expectation::Required(Type::I64, origin)),
         );
-        self.finish_index(span, checked, index, element, optional, mismatched, report)
+        self.finish_index(
+            span,
+            base,
+            index,
+            checked,
+            checked_index,
+            element,
+            optional,
+            mismatched,
+            report,
+        )
     }
 
     #[expect(
@@ -639,6 +660,8 @@ impl Checker<'_> {
     fn finish_index(
         &mut self,
         span: Span,
+        base_ast: &ast::Expr,
+        index_ast: &ast::Expr,
         checked: Checked,
         index: Checked,
         element: Option<Type>,
@@ -648,6 +671,9 @@ impl Checker<'_> {
     ) -> Checked {
         match (checked, index, element) {
             (Ok(base), Ok(index), Some(element)) if !optional => {
+                if let Some(reported) = self.check_negative_array_index(base_ast, index_ast) {
+                    return Err(Poisoned::new(Some(element), reported));
+                }
                 Ok(self.index_expr(span, element, base, index))
             }
             // A failed index is untyped: a repair to an index differs from one to a range.
@@ -663,6 +689,45 @@ impl Checker<'_> {
                 Err(Poisoned::new(ty, reported))
             }
         }
+    }
+
+    /// Reports `E0132` when `index_ast` is a literal negative integer indexing an array.
+    pub(super) fn check_negative_array_index(
+        &mut self,
+        base_ast: &ast::Expr,
+        index_ast: &ast::Expr,
+    ) -> Option<Reported> {
+        let magnitude = match &index_ast.kind {
+            ast::ExprKind::Int {
+                magnitude: Some(m),
+                negative: Some(_),
+                ..
+            } => *m,
+            ast::ExprKind::Unary {
+                op: ast::UnaryOp::Neg,
+                operand,
+            } => match operand.kind {
+                ast::ExprKind::Int {
+                    magnitude: Some(m),
+                    negative: None,
+                    ..
+                } => m,
+                _ => return None,
+            },
+            _ => return None,
+        };
+        if magnitude == 0 {
+            return None;
+        }
+        let offset = i64::try_from(magnitude).is_ok().then_some(magnitude);
+        let base = is_simple_place(base_ast)
+            .then(|| self.source.quote(base_ast.span))
+            .flatten();
+        Some(self.error(DiagnosticKind::NegativeIndex {
+            at: index_ast.span,
+            base,
+            offset,
+        }))
     }
 
     /// `base[index]` of type `element`, spilled when `index` can exit so `base` stays in scope.
@@ -829,6 +894,7 @@ impl Checker<'_> {
                 want_max: None,
                 found: args.len(),
                 at: span,
+                callee: None,
             };
             return self.rejected(d.into(), args, Some(ret));
         }
@@ -871,11 +937,13 @@ impl Checker<'_> {
         self.labels(args);
         if params.len() != args.len() {
             let name = self.method_name(ty, method.name.as_str());
+            let callee = Some(self.callee_signature(func, args.len()));
             return Err(Poisoned::untyped(self.wrong_count(
                 span,
                 name,
                 params.len(),
                 args,
+                callee,
             )));
         }
         let stands = self.owner_args(func, ty).get().to_vec();
@@ -992,4 +1060,15 @@ fn indexed_leaf(mut ty: Type) -> Type {
         ty = inner;
     }
     ty
+}
+
+/// Whether `expr` is a side-effect-free local or field chain suitable to repeat in help prose.
+fn is_simple_place(mut expr: &ast::Expr) -> bool {
+    loop {
+        match &expr.kind {
+            ast::ExprKind::Name(_) | ast::ExprKind::SelfValue => return true,
+            ast::ExprKind::Field { base, .. } => expr = base,
+            _ => return false,
+        }
+    }
 }

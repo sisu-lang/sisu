@@ -1,0 +1,13 @@
+// GIVEN literal negative array indices on reads and writes
+// WHEN `sisu check` runs on it
+// THEN it reports E0132 at 9:13, 10:18, 11:13 and 12:7 with zero-based index help
+fn make() -> [i64] {
+    [1, 2, 3]
+}
+fn main() {
+    let mut a = [1, 2, 3]
+    print(a[-1])
+    print(make()[-2])
+    print(a[-9223372036854775808])
+    a[-1] = 4
+}

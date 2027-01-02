@@ -1,4 +1,4 @@
-error[E0132]: remove `[:]` to keep the whole value
+error[E0132]: Sisu has no `[:]` slice syntax
  --> E0132-colon-multiline-whole.sisu:7:9
   |
 7 |     """[:]

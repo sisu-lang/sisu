@@ -1,34 +1,34 @@
-error[E0032]: expected `i8`, `i16`, `i32`, `i64`, `u8`, `u16`, `u32`, `u64`, `f32`, `f64` or `string`, found `bool`
+error[E0032]: expected a number or `string`, found `bool`
  --> E0032-operator-types.sisu:3:11
   |
 3 |     print(p + p)
   |           ^
 
-error[E0032]: expected `i8`, `i16`, `i32`, `i64`, `u8`, `u16`, `u32`, `u64`, `f32` or `f64`, found `string`
+error[E0032]: expected a number, found `string`
  --> E0032-operator-types.sisu:5:11
   |
 5 |     print(s - s)
   |           ^
 
-error[E0032]: expected `i8`, `i16`, `i32`, `i64`, `f32` or `f64`, found `bool`
+error[E0032]: expected a signed integer or float, found `bool`
  --> E0032-operator-types.sisu:6:12
   |
 6 |     print(-p)
   |            ^
 
-error[E0032]: expected `i8`, `i16`, `i32`, `i64`, `u8`, `u16`, `u32`, `u64`, `f32` or `f64`, found `bool?`
+error[E0032]: expected a number, found `bool?`
  --> E0032-operator-types.sisu:8:11
   |
 8 |     print(o * 2)
   |           ^
 
-error[E0032]: expected `i8`, `i16`, `i32`, `i64`, `u8`, `u16`, `u32`, `u64`, `f32`, `f64` or `string`, found `bool`
+error[E0032]: expected a number or `string`, found `bool`
  --> E0032-operator-types.sisu:9:15
   |
 9 |     print(1 + p)
   |               ^
 
-error[E0032]: expected `i8`, `i16`, `i32`, `i64`, `u8`, `u16`, `u32`, `u64`, `f32`, `f64` or `string`, found `bool`
+error[E0032]: expected a number or `string`, found `bool`
   --> E0032-operator-types.sisu:10:11
    |
 10 |     print(p + 1)

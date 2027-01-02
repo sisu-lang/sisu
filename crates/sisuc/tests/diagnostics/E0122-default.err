@@ -1,4 +1,4 @@
-error[E0122]: write `_ =>`
+error[E0122]: Sisu uses `_ =>`, not `default:`
  --> E0122-default.sisu:9:9
   |
 9 |         default: 0

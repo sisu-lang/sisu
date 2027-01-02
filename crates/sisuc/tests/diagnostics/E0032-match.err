@@ -8,7 +8,7 @@ error[E0032]: expected `string`, found `i64`
  9 | |         Num(n) => n
 10 | |         _ => 2
 11 | |     }
-   | |_____^
+   | |_____^ found `i64`
 
 sisu: 1 error
 sisu: for more on a code, run `sisu explain <code>`: E0032

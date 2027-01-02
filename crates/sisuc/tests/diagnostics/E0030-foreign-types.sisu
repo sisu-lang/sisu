@@ -1,0 +1,17 @@
+// GIVEN foreign built-in type names (`int`, `float`, `double`, `str`, `boolean`, `void`)
+// WHEN `sisu check` runs on it
+// THEN it reports E0030 at 4:11, 6:12, 7:12, 8:12, 9:12 and 10:12 with Sisu type help
+fn f() -> void {}
+fn main() {
+    let a: int = 1
+    let b: float = 1.0
+    let c: double = 1.0
+    let d: str = "hi"
+    let e: boolean = true
+    f()
+    print(a)
+    print(b)
+    print(c)
+    print(d)
+    print(e)
+}

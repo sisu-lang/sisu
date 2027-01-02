@@ -1,0 +1,12 @@
+// GIVEN foreign member names (`append`, `length`) on arrays and strings
+// WHEN `sisu check` runs on it
+// THEN it reports E0063 at 7:8, 8:14, 9:14, 10:13 and 11:13 with Sisu member help
+fn main() {
+    let mut xs = [1, 2]
+    let s = "hi"
+    xs.append(3)
+    print(xs.length)
+    print(xs.length())
+    print(s.length)
+    print(s.length())
+}

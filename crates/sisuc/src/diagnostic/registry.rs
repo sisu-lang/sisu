@@ -184,7 +184,7 @@ codes! {
     BoundTwice = "E0129",
     NonExhaustive = "E0130",
     AlwaysMatches = "E0131",
-    ForeignRange = "E0132",
+    ForeignRange | NegativeIndex = "E0132",
     ArmSplit = "E0133",
     InterpolatedPattern = "E0134",
     BadRange = "E0135",
@@ -420,8 +420,13 @@ pub(crate) enum DiagnosticKind {
     },
     /// A binary `-` at `at` that starts a line.
     LeadingBinaryMinus { at: Span },
-    /// The `bracket` at `at`, which nothing closes.
-    UnclosedBracket { bracket: char, at: Span },
+    /// The `bracket` at `at`, which nothing closes. When `bracket` is `{`, `next_item` is the
+    /// next top-level item keyword that starts before a closing `}`.
+    UnclosedBracket {
+        bracket: char,
+        at: Span,
+        next_item: Option<Span>,
+    },
     /// A `{` at `at` that starts a line; `join`, when the line above can take it, moves it up.
     BraceOnNewLine { at: Span, join: Option<Join> },
     /// A `[` at `at` that starts a line inside brackets, after an expression.
@@ -1054,18 +1059,17 @@ pub(crate) enum DiagnosticKind {
     },
     /// A value of type `got`, at `at`, where `want` is expected; `fix` is the
     /// rewrite that would fit. `origin` is where the expected type came from, if the report
-    /// points at it. `conversion` is whether the value is a conversion that can fail, whose
-    /// optional stands where its payload is expected. `layers` is whether `got` is `want` with
-    /// two or more `?` layers taken off: a value converts through one `?` only.
-    /// `same_iterator_name` is whether both top-level types are distinct prelude iterators with
-    /// equal shown names.
+    /// points at it. `optional_unwrap` notes when `got` is `want?` and gives unwrap help.
+    /// `layers` is whether `got` is `want` with two or more `?` layers taken off: a value converts
+    /// through one `?` only. `same_iterator_name` is whether both top-level types are distinct
+    /// prelude iterators with equal shown names.
     Mismatch {
         want: Expected,
         got: String,
         at: Span,
         origin: Option<MismatchOrigin>,
         fix: Option<MismatchFix>,
-        conversion: bool,
+        optional_unwrap: OptionalUnwrap,
         layers: bool,
         same_iterator_name: bool,
     },
@@ -1266,13 +1270,15 @@ pub(crate) enum DiagnosticKind {
         hidden: Option<HiddenFunction>,
     },
     /// A call at `at` of `name`, which takes `want` arguments (or `want..=want_max` when
-    /// `want_max` is `Some`), with `found`.
+    /// `want_max` is `Some`), with `found`. `callee` names the declaration span and any omitted
+    /// parameters when known.
     ArgumentCount {
         name: String,
         want: usize,
         want_max: Option<usize>,
         found: usize,
         at: Span,
+        callee: Option<CalleeSignature>,
     },
     /// A conversion to `ty` of the value at `at`, which already has that type. `value` is its
     /// path as written, when it has one, and `conversion` is the whole call, with any parentheses
@@ -1725,18 +1731,20 @@ pub(crate) enum DiagnosticKind {
         found: String,
         at: Span,
     },
-    /// The `match` whose keyword is at `at`, which does not cover `missing`. `partly` is the
-    /// first arm with `missing`'s variant at the top: its span, its pattern and its payload.
-    /// `guarded` is whether a guarded arm may not match it, and `gap` whether it is a gap in an
-    /// integer, `char` or `string` type, which only `_ =>` closes for good.
-    /// The fix writes an arm for `missing`, indented by `indent`, in place of `insert`: an empty
-    /// span, or the space between the last arm and a `}` on its line. `insert` is `None`, and
-    /// the report has no fix, when the last arm ends in an open range: a line break after it
-    /// does not end the arm. The arm is `_ =>` when `gap`, or when `missing` is `_`, an empty
-    /// `match`: neither has a pattern of its own.
-    /// `close` is the indentation of that `}`, which the fix moves to a line of its own.
+    /// The `match` whose keyword is at `at`, which does not cover `missing` (up to
+    /// `CYCLE_SHOWN + 1` patterns, plus `more` additional omitted variants). `partly` is the first
+    /// arm with `missing`'s first variant at the top: its span, its pattern and its payload.
+    /// `guarded` is whether a guarded arm may not match it. `gap` is whether it is a gap in an
+    /// integer, `char` or `string` type, which only `_ =>` closes. The fix writes an arm for each
+    /// entry in `missing`, indented by `indent`, in place of `insert`: an empty span, or the space
+    /// between the last arm and a `}` on its line. `insert` is `None`, and the report has no fix,
+    /// when the last arm ends in an open range: a line break after it does not end the arm. The
+    /// arm is `_ =>` when `gap`, or when `missing` is `["_"]`, an empty `match`: neither has a
+    /// pattern of its own. `close` is the indentation of that `}`, which the fix moves to a line of
+    /// its own.
     NonExhaustive {
-        missing: String,
+        missing: Vec<String>,
+        more: usize,
         partly: Option<(Span, String, String)>,
         guarded: bool,
         gap: bool,
@@ -1777,6 +1785,13 @@ pub(crate) enum DiagnosticKind {
     /// A range written another language's way, reported at `at`: its operator, or the first
     /// negative bound of a colon slice that has one.
     ForeignRange { form: ForeignRange, at: Span },
+    /// A literal negative array index at `at`. `base` is the quoted side-effect-free array place,
+    /// and `offset` is the positive offset from `len()` when it fits in `i64`.
+    NegativeIndex {
+        at: Span,
+        base: Option<String>,
+        offset: Option<u64>,
+    },
     /// The range pattern at `at`, which has one bound or none (`..` alone). `start` and `end` are
     /// the bounds as written, and `None` for each one that is missing; `inclusive` is whether the
     /// operator is `..=`.
@@ -2360,24 +2375,37 @@ fn listed(names: &[String], last: &str) -> String {
 /// "and 1 more" is no shorter than the entry.
 const CYCLE_SHOWN: usize = 5;
 
+/// How many of `total` entries to show and how many to leave out: all of them when `total <=
+/// CYCLE_SHOWN + 1`, else `CYCLE_SHOWN` and the rest.
+pub(crate) fn cap_shown(total: usize) -> (usize, usize) {
+    if total <= CYCLE_SHOWN + 1 {
+        (total, 0)
+    } else {
+        (CYCLE_SHOWN, total - CYCLE_SHOWN)
+    }
+}
+
 /// The first `CYCLE_SHOWN` of the entries of a cycle and the number left out, when the cycle is
 /// longer than `CYCLE_SHOWN + 1`; else all of them and none.
 fn cycle_shown<T>(entries: &[T]) -> (&[T], usize) {
-    if entries.len() <= CYCLE_SHOWN + 1 {
-        return (entries, 0);
+    let (take, more) = cap_shown(entries.len());
+    (&entries[..take], more)
+}
+
+/// Formats `shown` in backticks, with `"and {more} more"` when `more > 0`.
+fn listed_capped(shown: &[String], more: usize) -> String {
+    if more == 0 {
+        return listed(shown, "and");
     }
-    (&entries[..CYCLE_SHOWN], entries.len() - CYCLE_SHOWN)
+    let shown: Vec<_> = shown.iter().map(|name| format!("`{name}`")).collect();
+    format!("{} and {more} more", shown.join(", "))
 }
 
 /// The names of a cycle in backticks, as `listed` with "and" gives them, cut as `cycle_shown`
 /// does: "`a`, `b`, `c`, `d`, `e` and 3 more".
 fn cycle_listed(names: &[String]) -> String {
     let (shown, more) = cycle_shown(names);
-    if more == 0 {
-        return listed(names, "and");
-    }
-    let shown: Vec<_> = shown.iter().map(|name| format!("`{name}`")).collect();
-    format!("{} and {more} more", shown.join(", "))
+    listed_capped(shown, more)
 }
 
 /// `n` with a comma before each group of three digits: `100000` is `100,000`.
@@ -2669,6 +2697,12 @@ pub(crate) enum Expected {
     Types(Vec<String>),
     /// Any array, as the outer shape of a type that still names an unbound parameter.
     Array,
+    /// Any number type (`-`, `*`, `/`, `%`).
+    Number,
+    /// Any signed integer or float type (unary `-`).
+    SignedNumber,
+    /// Any number type or `string` (`+`).
+    NumberOrString,
 }
 
 impl Expected {
@@ -2677,8 +2711,32 @@ impl Expected {
         match self {
             Self::Types(types) => listed(types, "or"),
             Self::Array => "an array".to_string(),
+            Self::Number => "a number".to_string(),
+            Self::SignedNumber => "a signed integer or float".to_string(),
+            Self::NumberOrString => "a number or `string`".to_string(),
         }
     }
+}
+
+/// Unwrap help when a mismatch passes an optional `T?` where `T` is expected.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum OptionalUnwrap {
+    /// Not an optional-to-payload mismatch.
+    None,
+    /// Value is a fallible conversion such as `u8(x)` or `i64(s)`.
+    Conversion,
+    /// Value is an optional `T?` where `T` is expected.
+    Plain,
+}
+
+/// Callee declaration span and omitted parameters for `E0053`.
+pub(crate) struct CalleeSignature {
+    /// The callee's header span (in user code, or in the prelude).
+    pub(crate) span: Span,
+    /// Up to `CYCLE_SHOWN + 1` formatted omitted parameters (`times: i64`, `mut x: i64`).
+    pub(crate) missing: Vec<String>,
+    /// Count of omitted parameters beyond `missing`.
+    pub(crate) omitted: usize,
 }
 
 /// Where a mismatch's expected type came from: the fact that the report names.
@@ -3143,8 +3201,8 @@ pub(crate) enum MatchIdiomForm {
     Else,
     /// `->` after an arm's pattern.
     Arrow,
-    /// `class` after `enum`, in the enum `name`; `remove` is it and the spaces after it.
-    EnumClass { name: String, remove: Span },
+    /// `class` after `enum`; `remove` is it and the spaces after it.
+    EnumClass { remove: Span },
     /// `::` between `name` and `member`.
     Path { name: String, member: String },
 }
@@ -4472,8 +4530,16 @@ impl From<DiagnosticKind> for Diagnostic {
                     "to continue the previous line, end it with `-`; to negate, write `-x`",
                 )
             }
-            DiagnosticKind::UnclosedBracket { bracket, at } => {
-                Diagnostic::coded(code, at, format!("unclosed `{bracket}`"))
+            DiagnosticKind::UnclosedBracket {
+                bracket,
+                at,
+                next_item,
+            } => {
+                let d = Diagnostic::coded(code, at, format!("unclosed `{bracket}`"));
+                match next_item {
+                    Some(next) => d.with_secondary(next, "next item starts here before `}`"),
+                    None => d,
+                }
             }
             DiagnosticKind::BraceOnNewLine { at, join } => {
                 let d = Diagnostic::coded(
@@ -4789,7 +4855,11 @@ impl From<DiagnosticKind> for Diagnostic {
                             "`{ty}` gets no generated `{interface}`, since `{leaf}` has none"
                         )),
                     };
-                    d.with_help(signatures.join("\n"))
+                    let help = match signatures.as_slice() {
+                        [one] => format!("add `{one}`"),
+                        _ => format!("add:\n{}", signatures.join("\n")),
+                    };
+                    d.with_help(help)
                 }
                 ConformanceForm::Wrong {
                     method,
@@ -6884,13 +6954,21 @@ impl From<DiagnosticKind> for Diagnostic {
                 }
             }
             DiagnosticKind::UnknownType { name, at, form } => match form {
-                UnknownForm::Name { suggestion } => similar(
-                    Diagnostic::coded(code, at, format!("cannot find type `{name}`")).with_help(
-                        "the types are number types, `bool`, `char`, `string`, `unit`, enums, structs and arrays such as `[i64]`",
-                    ),
-                    at,
-                    suggestion,
-                ),
+                UnknownForm::Name { suggestion } => {
+                    let help = if suggestion.is_none() {
+                        foreign_type_help(&name).unwrap_or(
+                            "the types are number types, `bool`, `char`, `string`, `unit`, enums, structs and arrays such as `[i64]`",
+                        )
+                    } else {
+                        "the types are number types, `bool`, `char`, `string`, `unit`, enums, structs and arrays such as `[i64]`"
+                    };
+                    similar(
+                        Diagnostic::coded(code, at, format!("cannot find type `{name}`"))
+                            .with_help(help),
+                        at,
+                        suggestion,
+                    )
+                }
                 UnknownForm::NoAssociated { base, add } => {
                     let d = Diagnostic::coded(
                         code,
@@ -6982,7 +7060,7 @@ impl From<DiagnosticKind> for Diagnostic {
                 at,
                 origin,
                 fix,
-                conversion,
+                optional_unwrap,
                 layers,
                 same_iterator_name,
             } => {
@@ -7018,19 +7096,29 @@ impl From<DiagnosticKind> for Diagnostic {
                 d = match origin.map(|origin| origin.text(&want)) {
                     Some((None, text)) => d.with_label(text),
                     Some((Some(at), text)) if at.in_prelude() => d.with_note(text),
-                    Some((Some(at), text)) => d.with_secondary(at, text),
+                    Some((Some(at), text)) => d
+                        .with_label(format!("found `{got}`"))
+                        .with_secondary(at, text),
                     None => d,
                 };
-                if let Some(help) = not_int_help {
+                if let Some(help) = not_int_help.as_deref() {
                     d = d.with_help(help);
                 }
                 if let Some(neg_fix) = negated_is_fix {
                     d = d.with_fix(neg_fix);
                 }
-                if conversion {
-                    d = d.with_help(
-                        "a conversion that can fail gives an optional: give a default with `??`, or unwrap it with `if let`",
-                    );
+                match optional_unwrap {
+                    OptionalUnwrap::Conversion => {
+                        d = d.with_help(
+                            "a conversion that can fail gives an optional: give a default with `??`, or unwrap it with `if let`",
+                        );
+                    }
+                    OptionalUnwrap::Plain => {
+                        d = d.with_help(
+                            "unwrap the optional with `??`, `if let`, or `let ... else`",
+                        );
+                    }
+                    OptionalUnwrap::None => {}
                 }
                 if layers {
                     d = d.with_help(
@@ -7905,6 +7993,7 @@ impl From<DiagnosticKind> for Diagnostic {
                 at,
                 suggestion,
             } => {
+                let no_suggestion = suggestion.is_none();
                 let d = similar(
                     Diagnostic::coded(code, at, format!("cannot find function `{name}`")),
                     at,
@@ -7916,6 +8005,9 @@ impl From<DiagnosticKind> for Diagnostic {
                     ),
                     "assert_ne" => d.with_help(
                         "Sisu uses `assert(a != b)` and prints both values on failure",
+                    ),
+                    "range" if no_suggestion => d.with_help(
+                        "Sisu writes ranges with `..` or `..=`, such as `0..n` or `a..=b`",
                     ),
                     _ => d,
                 }
@@ -7944,6 +8036,7 @@ impl From<DiagnosticKind> for Diagnostic {
                 want_max,
                 found,
                 at,
+                callee,
             } => {
                 let message = if let Some(max) = want_max {
                     format!("`{name}` takes {want} or {max} arguments, found {found}")
@@ -7951,7 +8044,36 @@ impl From<DiagnosticKind> for Diagnostic {
                     let plural = if want == 1 { "" } else { "s" };
                     format!("`{name}` takes {want} argument{plural}, found {found}")
                 };
-                Diagnostic::coded(code, at, message)
+                let d = Diagnostic::coded(code, at, message);
+                match callee {
+                    Some(CalleeSignature {
+                        span,
+                        missing,
+                        omitted,
+                    }) if span.in_prelude() => {
+                        if missing.is_empty() {
+                            d
+                        } else {
+                            d.with_note(format!("missing {}", listed_capped(&missing, omitted)))
+                        }
+                    }
+                    Some(CalleeSignature {
+                        span,
+                        missing,
+                        omitted,
+                    }) => {
+                        let label = if missing.is_empty() {
+                            "defined here".to_string()
+                        } else {
+                            format!(
+                                "defined here; missing {}",
+                                listed_capped(&missing, omitted)
+                            )
+                        };
+                        d.with_secondary(span, label)
+                    }
+                    None => d,
+                }
             }
             DiagnosticKind::AlreadyConverted {
                 value,
@@ -8199,6 +8321,7 @@ impl From<DiagnosticKind> for Diagnostic {
                 add,
                 static_call,
             } => {
+                let no_suggestion = suggestion.is_none();
                 let d = similar(
                     Diagnostic::coded(
                         code,
@@ -8214,11 +8337,13 @@ impl From<DiagnosticKind> for Diagnostic {
                 );
                 if let Some(call) = static_call {
                     d.with_help(format!("call it on the type: `{call}`"))
+                } else if let Some(add) = add {
+                    d.with_help(add.help())
+                } else if no_suggestion && let Some(help) = foreign_member_help(&owner, kind, &name)
+                {
+                    d.with_help(help)
                 } else {
-                    match add {
-                        Some(add) => d.with_help(add.help()),
-                        None => d,
-                    }
+                    d
                 }
             }
             DiagnosticKind::TooManyArguments { class, fields, at } => {
@@ -9186,20 +9311,28 @@ impl From<DiagnosticKind> for Diagnostic {
                         None => d,
                     }
                 }
-                MatchIdiomForm::Default => Diagnostic::coded(code, at, "write `_ =>`")
-                    .with_fix(safe_fix("write `_ =>`", at, "_ =>")),
-                MatchIdiomForm::Else => Diagnostic::coded(code, at, "write `_`")
-                    .with_fix(safe_fix("write `_`", at, "_")),
+                MatchIdiomForm::Default => {
+                    Diagnostic::coded(code, at, "Sisu uses `_ =>`, not `default:`")
+                        .with_fix(safe_fix("write `_ =>`", at, "_ =>"))
+                }
+                MatchIdiomForm::Else => {
+                    Diagnostic::coded(code, at, "Sisu uses `_` for a catch-all arm, not `else`")
+                        .with_fix(safe_fix("write `_`", at, "_"))
+                }
                 MatchIdiomForm::Arrow => Diagnostic::coded(code, at, "an arm uses `=>`")
                     .with_fix(safe_fix("write `=>`", at, "=>")),
-                MatchIdiomForm::EnumClass { name, remove } => {
-                    Diagnostic::coded(code, at, format!("write `enum {name}`"))
-                        .with_fix(safe_fix("remove the `class`", remove, ""))
-                }
-                MatchIdiomForm::Path { name, member } => {
-                    Diagnostic::coded(code, at, format!("write `{name}.{member}`"))
-                        .with_fix(safe_fix("write `.`", at, "."))
-                }
+                MatchIdiomForm::EnumClass { remove } => Diagnostic::coded(
+                    code,
+                    at,
+                    "Sisu declares an enum with `enum`, not `enum class`",
+                )
+                .with_fix(safe_fix("remove the `class`", remove, "")),
+                MatchIdiomForm::Path { name, member } => Diagnostic::coded(
+                    code,
+                    at,
+                    format!("Sisu writes `{name}.{member}`, not `{name}::{member}`"),
+                )
+                .with_fix(safe_fix("write `.`", at, ".")),
             },
             DiagnosticKind::PatternForm { form, at } => match form {
                 ForeignPattern::Labels { form, labels } => {
@@ -9225,13 +9358,16 @@ impl From<DiagnosticKind> for Diagnostic {
                     }
                 }
                 ForeignPattern::Braces { form, fix } => {
-                    let message = format!("write `{form}`");
-                    let found = Diagnostic::coded(code, at, message.as_str());
+                    let found = Diagnostic::coded(
+                        code,
+                        at,
+                        "patterns use `(` and `)`, not `{` and `}`",
+                    );
                     match fix {
                         Some((replace, fields)) => {
-                            found.with_fix(unsafe_fix(&message, replace, &fields))
+                            found.with_fix(unsafe_fix(&format!("write `{form}`"), replace, &fields))
                         }
-                        None => found,
+                        None => found.with_help(format!("write `{form}`")),
                     }
                 }
                 ForeignPattern::TypeArgs { fix } => {
@@ -9336,6 +9472,7 @@ impl From<DiagnosticKind> for Diagnostic {
             ),
             DiagnosticKind::NonExhaustive {
                 missing,
+                more,
                 partly,
                 guarded,
                 gap,
@@ -9344,7 +9481,8 @@ impl From<DiagnosticKind> for Diagnostic {
                 indent,
                 close,
             } => {
-                let d = Diagnostic::coded(code, at, format!("`match` does not cover `{missing}`"));
+                let names = listed_capped(&missing, more);
+                let d = Diagnostic::coded(code, at, format!("`match` does not cover {names}"));
                 let d = if guarded {
                     d.with_label("a guarded arm may not match")
                 } else {
@@ -9358,16 +9496,33 @@ impl From<DiagnosticKind> for Diagnostic {
                     None => d,
                 };
                 let Some(insert) = insert else { return d };
-                let (pattern, message) = if gap || missing == "_" {
-                    ("_", "add a `_ =>` arm".to_string())
-                } else {
-                    (missing.as_str(), format!("add an arm for `{missing}`"))
-                };
-                let arm = match close {
-                    Some(close) => format!("\n{indent}{pattern} => todo\n{close}"),
-                    None => format!("{indent}{pattern} => todo\n"),
-                };
-                d.with_fix(unsafe_fix(&message, insert, &arm))
+                let (patterns, message): (Vec<&str>, String) =
+                    if gap || missing.as_slice() == ["_"] {
+                        (vec!["_"], "add a `_ =>` arm".to_string())
+                    } else if missing.len() == 1 {
+                        (
+                            vec![missing[0].as_str()],
+                            format!("add an arm for `{}`", missing[0]),
+                        )
+                    } else {
+                        (
+                            missing.iter().map(String::as_str).collect(),
+                            format!("add arms for {}", listed(&missing, "and")),
+                        )
+                    };
+                let mut arms = String::new();
+                for (i, pattern) in patterns.iter().enumerate() {
+                    if i == 0 && close.is_some() {
+                        arms.push('\n');
+                    }
+                    arms.push_str(&indent);
+                    arms.push_str(pattern);
+                    arms.push_str(" => todo\n");
+                }
+                if let Some(close) = close {
+                    arms.push_str(&close);
+                }
+                d.with_fix(unsafe_fix(&message, insert, &arms))
             }
             DiagnosticKind::UnreachableArm {
                 at,
@@ -9513,10 +9668,14 @@ impl From<DiagnosticKind> for Diagnostic {
                 ForeignRange::Exclusive { start, end, remove } => {
                     let start = start.as_deref().unwrap_or("start");
                     let end = end.as_deref().unwrap_or("end");
-                    let d = Diagnostic::coded(code, at, format!("write `{start}..{end}`"));
+                    let d = Diagnostic::coded(
+                        code,
+                        at,
+                        "Sisu uses `..` for exclusive ranges, not `..<`",
+                    );
                     match remove {
                         Some(lt) => d.with_fix(safe_fix("remove the `<`", lt, "")),
-                        None => d,
+                        None => d.with_help(format!("write `{start}..{end}`")),
                     }
                 }
                 ForeignRange::Colon {
@@ -9545,18 +9704,22 @@ impl From<DiagnosticKind> for Diagnostic {
                             Some(ColonBound::Plain(None)) => None,
                             _ => Some(String::new()),
                         };
-                        let message = match (base, start, end) {
-                            (Some(base), None, None) => format!("write `{base}`"),
-                            (None, None, None) => {
-                                "remove `[:]` to keep the whole value".to_string()
-                            }
-                            (Some(base), start, end) => match (text(start), text(end)) {
-                                (Some(s), Some(e)) => format!("write `{base}[{s}..{e}]`"),
-                                _ => "use `..` for a range slice, not `:`".to_string(),
-                            },
-                            (None, _, _) => "use `..` for a range slice, not `:`".to_string(),
+                        let (message, help) = match (base, start, end) {
+                            (_, None, None) => ("Sisu has no `[:]` slice syntax", None),
+                            (Some(base), start, end) => (
+                                "Sisu uses `..` for slices, not `:`",
+                                match (text(start), text(end)) {
+                                    (Some(s), Some(e)) => Some(format!("write `{base}[{s}..{e}]`")),
+                                    _ => None,
+                                },
+                            ),
+                            (None, _, _) => ("Sisu uses `..` for slices, not `:`", None),
                         };
                         let d = Diagnostic::coded(code, at, message);
+                        let d = match help {
+                            Some(help) => d.with_help(help),
+                            None => d,
+                        };
                         match whole {
                             Some(whole) => d.with_fix(safe_fix("remove the `[:]`", whole, "")),
                             // The parser cannot see the type of `base`: on a string, `..` counts
@@ -9569,15 +9732,22 @@ impl From<DiagnosticKind> for Diagnostic {
                 ForeignRange::Ellipsis { start, end } => {
                     let start = start.as_deref().unwrap_or("start");
                     let end = end.as_deref().unwrap_or("end");
-                    Diagnostic::coded(
-                    code,
-                    at,
-                    format!(
-                        "write `{start}..={end}` to include `{end}`, or `{start}..{end}` to leave it out"
-                    ),
+                    Diagnostic::coded(code, at, "Sisu has no `...` range operator").with_help(
+                        format!(
+                            "write `{start}..={end}` to include `{end}`, or `{start}..{end}` to leave it out"
+                        ),
                     )
                 }
             },
+            DiagnosticKind::NegativeIndex { at, base, offset } => {
+                let help = match (base, offset) {
+                    (Some(base), Some(offset)) => format!(
+                        "arrays use zero-based indices; write `{base}[{base}.len() - {offset}]`"
+                    ),
+                    _ => "arrays use zero-based indices; count from `len()`".to_string(),
+                };
+                Diagnostic::coded(code, at, "Sisu has no negative array index").with_help(help)
+            }
             DiagnosticKind::RangeBoundMissing {
                 start,
                 inclusive,
@@ -10371,6 +10541,43 @@ fn insert_mut(message: &str, declared: Span) -> Fix {
             span: Span::new(declared.start(), declared.start()),
             replacement: "mut ".to_string(),
         }],
+    }
+}
+
+/// Prose help for a foreign built-in type name when no in-scope type is close.
+fn foreign_type_help(name: &str) -> Option<&'static str> {
+    match name {
+        "int" => {
+            Some("Sisu has no `int`; use `i64` (or `i8`, `i16`, `i32`, `u8`, `u16`, `u32`, `u64`)")
+        }
+        "float" => Some("Sisu has no `float`; use `f64` or `f32`"),
+        "double" => Some("Sisu has no `double`; use `f64`"),
+        "str" => Some("Sisu has no `str`; use `string`"),
+        "boolean" => Some("Sisu has no `boolean`; use `bool`"),
+        "void" => Some("Sisu has no `void`; use `unit`, or omit the return type"),
+        _ => None,
+    }
+}
+
+/// Prose help for a foreign array or string member name when no real member is close.
+fn foreign_member_help(owner: &str, kind: Definition, name: &str) -> Option<&'static str> {
+    if owner.starts_with('[') && owner.ends_with(']') {
+        match (kind, name) {
+            (Definition::Method, "append") => Some("use `push` to add an element to an array"),
+            (Definition::Field | Definition::Method, "length") => {
+                Some("use `len()` to get the length of an array")
+            }
+            _ => None,
+        }
+    } else if owner == "string" {
+        match (kind, name) {
+            (Definition::Field | Definition::Method, "length") => {
+                Some("use `len()` to get the byte length of a string")
+            }
+            _ => None,
+        }
+    } else {
+        None
     }
 }
 

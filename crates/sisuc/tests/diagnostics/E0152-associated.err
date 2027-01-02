@@ -4,7 +4,7 @@ error[E0152]: `Counter` does not meet `Source`
 6 | struct Counter: Source {
   |                 ^^^^^^
   |
-  = help: type Item
+  = help: add `type Item`
 
 sisu: 1 error
 sisu: for more on a code, run `sisu explain <code>`: E0152

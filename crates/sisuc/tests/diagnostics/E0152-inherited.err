@@ -4,7 +4,7 @@ error[E0152]: `Circle` does not meet `Named`
 9 | struct Circle: Shape {
   |                ^^^^^
   |
-  = help: fn name(self) -> string
+  = help: add `fn name(self) -> string`
 
 sisu: 1 error
 sisu: for more on a code, run `sisu explain <code>`: E0152

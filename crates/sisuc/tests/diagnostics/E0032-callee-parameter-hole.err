@@ -4,7 +4,7 @@ error[E0032]: expected `X?`, found `Two<_, bool>?`
 25 | fn from_mkp<X>() -> X? {
    |                     -- `from_mkp` returns `X?`
 26 |     mkp()
-   |     ^^^^^
+   |     ^^^^^ found `Two<_, bool>?`
 
 error[E0032]: expected `[T]`, found `[T]?`
   --> E0032-callee-parameter-hole.sisu:30:5
@@ -12,7 +12,9 @@ error[E0032]: expected `[T]`, found `[T]?`
 29 | fn from_none<T>() -> [T] {
    |                      --- `from_none` returns `[T]`
 30 |     none()
-   |     ^^^^^^
+   |     ^^^^^^ found `[T]?`
+   |
+   = help: unwrap the optional with `??`, `if let`, or `let ... else`
 
 error[E0032]: expected `[_]`, found `_ | string`
   --> E0032-callee-parameter-hole.sisu:34:16

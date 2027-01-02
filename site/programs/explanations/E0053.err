@@ -3,6 +3,11 @@ error[E0053]: `add` takes 2 arguments, found 1
   |
 6 |     print(add(1))
   |           ^^^^^^
+  |
+ ::: E0053.sisu:1:4
+  |
+1 | fn add(a: i64, b: i64) -> i64 {
+  |    --- defined here; missing `b: i64`
 
 sisu: 1 error
 sisu: for more on a code, run `sisu explain <code>`: E0053

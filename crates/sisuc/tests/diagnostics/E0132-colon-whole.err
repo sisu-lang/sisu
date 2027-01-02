@@ -1,4 +1,4 @@
-error[E0132]: write `xs`
+error[E0132]: Sisu has no `[:]` slice syntax
  --> E0132-colon-whole.sisu:3:14
   |
 3 |     print(xs[:])
@@ -10,7 +10,7 @@ help: remove the `[:]`
 3 +     print(xs)
   |
 
-error[E0132]: write `s`
+error[E0132]: Sisu has no `[:]` slice syntax
  --> E0132-colon-whole.sisu:8:13
   |
 8 |     print(s[:])

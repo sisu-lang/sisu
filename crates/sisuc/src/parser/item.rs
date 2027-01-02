@@ -804,7 +804,6 @@ impl Parser<'_> {
             let class = self.peek().span;
             return Err(DiagnosticKind::MatchIdiom {
                 form: MatchIdiomForm::EnumClass {
-                    name: self.source.text(next.span).to_string(),
                     remove: Span::new(
                         class.start(),
                         self.removal_end(class.end(), next.span.start()),

@@ -1,8 +1,10 @@
-error[E0132]: write `1..=5` to include `5`, or `1..5` to leave it out
+error[E0132]: Sisu has no `...` range operator
  --> E0132-ellipsis.sisu:4:10
   |
 4 |         1...5 => print(1)
   |          ^^^
+  |
+  = help: write `1..=5` to include `5`, or `1..5` to leave it out
 
 sisu: 1 error
 sisu: for more on a code, run `sisu explain <code>`: E0132

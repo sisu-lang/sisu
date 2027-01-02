@@ -5,7 +5,7 @@ error[E0032]: expected `i64`, found `string`
    |                   --- `add` declares `b` as `i64`
 16 | fn parameter() {
 17 |     print(add(1, "x"))
-   |                  ^^^
+   |                  ^^^ found `string`
 
 error[E0032]: expected `i64`, found `string`
   --> E0032-origin-declared.sisu:23:15
@@ -14,13 +14,13 @@ error[E0032]: expected `i64`, found `string`
    |                   --- `m` declares `n` as `i64`
 ...
 23 |     print(p.m("x"))
-   |               ^^^
+   |               ^^^ found `string`
 
 error[E0032]: expected `i64`, found `string`
   --> E0032-origin-declared.sisu:26:18
    |
 26 |     let a: i64 = "x"
-   |            ---   ^^^
+   |            ---   ^^^ found `string`
    |            |
    |            declared as `i64` here
 
@@ -30,7 +30,7 @@ error[E0032]: expected `i64`, found `string`
 29 | fn returned() -> i64 {
    |                  --- `returned` returns `i64`
 30 |     return "x"
-   |            ^^^
+   |            ^^^ found `string`
 
 error[E0032]: expected `i64`, found `string`
   --> E0032-origin-declared.sisu:33:5
@@ -38,7 +38,7 @@ error[E0032]: expected `i64`, found `string`
 32 | fn tail() -> i64 {
    |              --- `tail` returns `i64`
 33 |     "x"
-   |     ^^^
+   |     ^^^ found `string`
 
 error[E0032]: expected `i64`, found `string`
   --> E0032-origin-declared.sisu:42:14
@@ -47,7 +47,7 @@ error[E0032]: expected `i64`, found `string`
    |                        --- `match_tail` returns `i64`
 ...
 42 |         B => "x"
-   |              ^^^
+   |              ^^^ found `string`
 
 error[E0032]: expected `i64`, found `string`
   --> E0032-origin-declared.sisu:49:18
@@ -56,7 +56,7 @@ error[E0032]: expected `i64`, found `string`
    |        --- `v` is declared as `i64`
 ...
 49 |     let q = Q(v: "x")
-   |                  ^^^
+   |                  ^^^ found `string`
 
 error[E0032]: expected `i64`, found `string`
   --> E0032-origin-declared.sisu:56:17
@@ -65,13 +65,13 @@ error[E0032]: expected `i64`, found `string`
    |       --- `V` holds `i64`
 ...
 56 |     let f = F.V("x")
-   |                 ^^^
+   |                 ^^^ found `string`
 
 error[E0032]: expected `i64`, found `string`
   --> E0032-origin-declared.sisu:59:16
    |
 59 | const C: i64 = "x"
-   |          ---   ^^^
+   |          ---   ^^^ found `string`
    |          |
    |          declared as `i64` here
 
@@ -81,13 +81,13 @@ error[E0032]: expected `i64`, found `string`
 61 |     let mut a = 1
    |             - `a` has the type `i64`
 62 |     a = "x"
-   |         ^^^
+   |         ^^^ found `string`
 
 error[E0032]: expected `i64`, found `string`
   --> E0032-origin-declared.sisu:66:24
    |
 66 |     let a: [i64] = [1, "x"]
-   |            -----       ^^^
+   |            -----       ^^^ found `string`
    |            |
    |            declared as `[i64]` here
 
@@ -98,7 +98,7 @@ error[E0032]: expected `i64`, found `string`
    |                        --- `generic` declares `n` as `i64`
 70 | fn generic_parameter() {
 71 |     print(generic(1, "x"))
-   |                      ^^^
+   |                      ^^^ found `string`
 
 error[E0032]: expected `i64`, found `string`
   --> E0032-origin-declared.sisu:74:9
@@ -106,7 +106,7 @@ error[E0032]: expected `i64`, found `string`
 73 | fn mut_parameter(mut n: i64) {
    |                      - `n` has the type `i64`
 74 |     n = "x"
-   |         ^^^
+   |         ^^^ found `string`
 
 error[E0032]: expected `i64`, found `string`
   --> E0032-origin-declared.sisu:78:17
@@ -146,7 +146,7 @@ error[E0032]: expected `i64`, found `string`
    --> E0032-origin-declared.sisu:101:15
     |
 101 |     print(far("x"))
-    |               ^^^
+    |               ^^^ found `string`
     |
    ::: E0032-origin-declared.sisu:96:11
     |
@@ -157,7 +157,7 @@ error[E0032]: expected `M`, found `string`
    --> E0032-origin-declared.sisu:104:14
     |
 104 | const D: M = "x"
-    |          -   ^^^
+    |          -   ^^^ found `string`
     |          |
     |          declared as `M` here
 
@@ -168,7 +168,7 @@ error[E0032]: expected `M`, found `string`
     |       - `W` holds `M`
 ...
 109 |     let g = G.W("x")
-    |                 ^^^
+    |                 ^^^ found `string`
 
 sisu: 21 errors
 sisu: for more on a code, run `sisu explain <code>`: E0032

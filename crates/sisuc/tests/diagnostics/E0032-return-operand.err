@@ -4,7 +4,7 @@ error[E0032]: expected `i64`, found `string`
 4 | fn f() -> i64 {
   |           --- `f` returns `i64`
 5 |     let x = return "a"
-  |                    ^^^
+  |                    ^^^ found `string`
 
 sisu: 1 error
 sisu: for more on a code, run `sisu explain <code>`: E0032

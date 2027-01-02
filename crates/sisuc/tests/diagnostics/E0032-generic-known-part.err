@@ -18,7 +18,9 @@ error[E0032]: expected `[T]`, found `[T]?`
 34 | fn from_none<T>() -> [T] {
    |                      --- `from_none` returns `[T]`
 35 |     none()
-   |     ^^^^^^
+   |     ^^^^^^ found `[T]?`
+   |
+   = help: unwrap the optional with `??`, `if let`, or `let ... else`
 
 sisu: 3 errors
 sisu: for more on a code, run `sisu explain <code>`: E0032

@@ -1,0 +1,50 @@
+error[E0030]: cannot find type `void`
+ --> E0030-foreign-types.sisu:4:11
+  |
+4 | fn f() -> void {}
+  |           ^^^^
+  |
+  = help: Sisu has no `void`; use `unit`, or omit the return type
+
+error[E0030]: cannot find type `int`
+ --> E0030-foreign-types.sisu:6:12
+  |
+6 |     let a: int = 1
+  |            ^^^
+  |
+  = help: Sisu has no `int`; use `i64` (or `i8`, `i16`, `i32`, `u8`, `u16`, `u32`, `u64`)
+
+error[E0030]: cannot find type `float`
+ --> E0030-foreign-types.sisu:7:12
+  |
+7 |     let b: float = 1.0
+  |            ^^^^^
+  |
+  = help: Sisu has no `float`; use `f64` or `f32`
+
+error[E0030]: cannot find type `double`
+ --> E0030-foreign-types.sisu:8:12
+  |
+8 |     let c: double = 1.0
+  |            ^^^^^^
+  |
+  = help: Sisu has no `double`; use `f64`
+
+error[E0030]: cannot find type `str`
+ --> E0030-foreign-types.sisu:9:12
+  |
+9 |     let d: str = "hi"
+  |            ^^^
+  |
+  = help: Sisu has no `str`; use `string`
+
+error[E0030]: cannot find type `boolean`
+  --> E0030-foreign-types.sisu:10:12
+   |
+10 |     let e: boolean = true
+   |            ^^^^^^^
+   |
+   = help: Sisu has no `boolean`; use `bool`
+
+sisu: 6 errors
+sisu: for more on a code, run `sisu explain <code>`: E0030

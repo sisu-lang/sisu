@@ -2,7 +2,7 @@ error[E0032]: expected `i64`, found `string`
   --> E0174-failed-annotated-value.sisu:12:28
    |
 12 |     let w: Only = Only.One("x")
-   |                            ^^^
+   |                            ^^^ found `string`
    |
   ::: E0174-failed-annotated-value.sisu:8:9
    |

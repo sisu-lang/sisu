@@ -1,0 +1,13 @@
+// GIVEN optional values assigned to `i64` at 6:18 or joined with `string` at 9:17 and 10:10
+// WHEN `sisu check` runs on it
+// THEN it reports E0032 at 6:18, 9:17 and 10:10 with primary labels, secondary labels and unwrap help
+fn main() {
+    let maybe_n: i64? = 1
+    let n: i64 = maybe_n
+    let mut s = "a"
+    let m: string? = "b"
+    print("a" + m)
+    s += m
+    print(n)
+    print(s)
+}

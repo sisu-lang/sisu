@@ -2,7 +2,7 @@ error[E0032]: expected `i64`, found `string`
   --> E0032-alternative-type.sisu:18:18
    |
 18 |         V(x) | W(x) => 1
-   |           -      ^
+   |           -      ^ found `string`
    |           |
    |           `x` is `i64` here
 
@@ -10,7 +10,7 @@ error[E0032]: expected `i64`, found `string`
   --> E0032-alternative-type.sisu:23:20
    |
 23 |         R(x) | P(W(x) | Y(x)) => 1
-   |           -        ^
+   |           -        ^ found `string`
    |           |
    |           `x` is `i64` here
 
@@ -18,7 +18,7 @@ error[E0032]: expected `i64`, found `string`
   --> E0032-alternative-type.sisu:23:27
    |
 23 |         R(x) | P(W(x) | Y(x)) => 1
-   |           -               ^
+   |           -               ^ found `string`
    |           |
    |           `x` is `i64` here
 

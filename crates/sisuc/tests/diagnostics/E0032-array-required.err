@@ -2,7 +2,7 @@ error[E0032]: expected `[string]`, found `[u8]`
  --> E0032-array-required.sisu:4:23
   |
 4 |     let x: [string] = [a, b]
-  |            --------   ^^^^^^
+  |            --------   ^^^^^^ found `[u8]`
   |            |
   |            declared as `[string]` here
 

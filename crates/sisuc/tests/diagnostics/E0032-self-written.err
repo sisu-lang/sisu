@@ -4,13 +4,13 @@ error[E0032]: expected `P`, found `i64`
 4 |     fn me(self) -> Self {
   |                    ---- `me` returns `P`
 5 |         1
-  |         ^
+  |         ^ found `i64`
 
 error[E0032]: expected `P`, found `i64`
   --> E0032-self-written.sisu:11:23
    |
 11 |         let a: Self = 1
-   |                ----   ^
+   |                ----   ^ found `i64`
    |                |
    |                declared as `P` here
 
@@ -18,7 +18,7 @@ error[E0032]: expected `P`, found `i64`
   --> E0032-self-written.sisu:12:19
    |
 12 |         self.take(1)
-   |                   ^
+   |                   ^ found `i64`
    |
   ::: E0032-self-written.sisu:8:26
    |

@@ -855,6 +855,7 @@ impl Checker<'_> {
                     want_max: None,
                     found: args.len(),
                     at: span,
+                    callee: None,
                 }),
             });
         }

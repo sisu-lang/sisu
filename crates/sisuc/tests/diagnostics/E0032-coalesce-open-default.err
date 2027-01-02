@@ -2,17 +2,21 @@ error[E0032]: expected `u8`, found `u8?`
   --> E0032-coalesce-open-default.sisu:12:22
    |
 12 |     let x: u8 = o ?? first(b.make(true))
-   |            --        ^^^^^^^^^^^^^^^^^^^
+   |            --        ^^^^^^^^^^^^^^^^^^^ found `u8?`
    |            |
    |            declared as `u8` here
+   |
+   = help: unwrap the optional with `??`, `if let`, or `let ... else`
 
 error[E0032]: expected `u8`, found `u8?`
   --> E0032-coalesce-open-default.sisu:13:22
    |
 13 |     let y: u8 = o ?? first(make(true))
-   |            --        ^^^^^^^^^^^^^^^^^
+   |            --        ^^^^^^^^^^^^^^^^^ found `u8?`
    |            |
    |            declared as `u8` here
+   |
+   = help: unwrap the optional with `??`, `if let`, or `let ... else`
 
 sisu: 2 errors
 sisu: for more on a code, run `sisu explain <code>`: E0032

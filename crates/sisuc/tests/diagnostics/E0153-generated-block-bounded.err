@@ -4,7 +4,7 @@ error[E0152]: `E<T>` does not meet `Eq`
 5 | enum E<T>: Eq {
   |            ^^ `E<T>` gets no generated `Eq`, since `any Display` has none
   |
-  = help: fn eq(self, other: Self) -> bool
+  = help: add `fn eq(self, other: Self) -> bool`
 
 error[E0153]: `E<T>` conforms to `Eq` twice
  --> E0153-generated-block-bounded.sisu:9:22

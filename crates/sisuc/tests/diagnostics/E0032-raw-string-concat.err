@@ -2,7 +2,7 @@ error[E0032]: expected `string`, found `i64`
  --> E0032-raw-string-concat.sisu:6:23
   |
 6 |     print(r"C:\dir" + n)
-  |           ---------   ^
+  |           ---------   ^ found `i64`
   |           |
   |           `+` joins this `string`
   |

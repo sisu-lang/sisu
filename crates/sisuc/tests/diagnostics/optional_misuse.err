@@ -2,9 +2,11 @@ error[E0032]: expected `i64`, found `i64?`
  --> optional_misuse.sisu:3:18
   |
 3 |     let n: i64 = maybe
-  |            ---   ^^^^^
+  |            ---   ^^^^^ found `i64?`
   |            |
   |            declared as `i64` here
+  |
+  = help: unwrap the optional with `??`, `if let`, or `let ... else`
 
 sisu: 1 error
 sisu: for more on a code, run `sisu explain <code>`: E0032

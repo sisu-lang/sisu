@@ -4,7 +4,7 @@ error[E0152]: `Meter` does not meet `Mix`
 9 | extend Meter: Mix<i64> {}
   |               ^^^^^^^^
   |
-  = help: fn mix<U: Convert<i64>>(self, other: U) -> i64
+  = help: add `fn mix<U: Convert<i64>>(self, other: U) -> i64`
 
 sisu: 1 error
 sisu: for more on a code, run `sisu explain <code>`: E0152

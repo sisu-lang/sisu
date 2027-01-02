@@ -1,0 +1,15 @@
+error[E0130]: `match` does not cover `Green`, `Blue` and `Yellow`
+  --> E0130-multiple-variants.sisu:12:5
+   |
+12 |     match c {
+   |     ^^^^^
+   |
+help: add arms for `Green`, `Blue` and `Yellow`
+   |
+14 +         Green => todo
+15 +         Blue => todo
+16 +         Yellow => todo
+   |
+
+sisu: 1 error
+sisu: for more on a code, run `sisu explain <code>`: E0130

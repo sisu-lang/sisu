@@ -52,7 +52,7 @@ fn origin_rows(rows: &[(&str, &str, (u32, u32), Explained)]) {
         let notes = d.notes().len();
         let rule = d.label().is_some();
         let (wanted, wanted_notes, wanted_rule) = match explained {
-            Explained::Label(line, col) => (vec![(*line, *col)], 0, false),
+            Explained::Label(line, col) => (vec![(*line, *col)], 0, true),
             Explained::Labels(places) => (places.to_vec(), 0, false),
             Explained::Note => (Vec::new(), 1, false),
             Explained::Rule => (Vec::new(), 0, true),

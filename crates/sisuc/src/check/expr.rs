@@ -1185,7 +1185,7 @@ impl Checker<'_> {
                 at: operand.span,
                 origin: Some(crate::diagnostic::MismatchOrigin::LogicalNot { help }),
                 fix: None,
-                conversion: false,
+                optional_unwrap: crate::diagnostic::OptionalUnwrap::None,
                 layers: false,
                 same_iterator_name: false,
             });
@@ -1445,7 +1445,7 @@ impl Checker<'_> {
                 at: span,
                 origin: self.origin_fact(expected.origin()),
                 fix: None,
-                conversion: false,
+                optional_unwrap: crate::diagnostic::OptionalUnwrap::None,
                 layers: false,
                 same_iterator_name: false,
             },

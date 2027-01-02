@@ -1,26 +1,34 @@
-error[E0132]: write `start..5`
+error[E0132]: Sisu uses `..` for exclusive ranges, not `..<`
  --> E0132-range-no-start.sisu:8:9
   |
 8 |         ..<5 => print(1)
   |         ^^^
+  |
+  = help: write `start..5`
 
-error[E0132]: write `start..=5` to include `5`, or `start..5` to leave it out
+error[E0132]: Sisu has no `...` range operator
   --> E0132-range-no-start.sisu:15:9
    |
 15 |         ...5 => print(1)
    |         ^^^
+   |
+   = help: write `start..=5` to include `5`, or `start..5` to leave it out
 
-error[E0132]: write `start..=5` to include `5`, or `start..5` to leave it out
+error[E0132]: Sisu has no `...` range operator
   --> E0132-range-no-start.sisu:22:16
    |
 22 |         E.P(x, ...5) => print(x)
    |                ^^^
+   |
+   = help: write `start..=5` to include `5`, or `start..5` to leave it out
 
-error[E0132]: write `start..end`
+error[E0132]: Sisu uses `..` for exclusive ranges, not `..<`
   --> E0132-range-no-start.sisu:29:16
    |
 29 |         E.P(x, ..<) => print(x)
    |                ^^^
+   |
+   = help: write `start..end`
 
 sisu: 4 errors
 sisu: for more on a code, run `sisu explain <code>`: E0132
