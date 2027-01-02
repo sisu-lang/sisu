@@ -38,8 +38,8 @@ fn double(n: i64) -> i64 {
 **Names**
 
 - Functions, structs, enums, interfaces, type aliases and constants share one set of names. Each name is declared once. [E0034](../diagnostics/E0034.md)
-- A function cannot take the name of a built-in type, such as `i64`, `Option`, `Result`, `Some`, `Ok` or `Err`. Language interfaces such as `Error` and `Convert` are reserved too. [E0026](../diagnostics/E0026.md)
-- A function cannot take the name `print`, `eprint`, `panic`, `read_line`, `dbg`, `exchange` or `assert` ([Input and output](io.md), [Testing and verification](testing.md)). The section [Files](errors.md#files) is in development, and it changes this rule. [E0034](../diagnostics/E0034.md)
+- A function cannot take the name of a built-in type, such as `i64`, `Option`, `Result`, `Some`, `Ok`, `Err` or `IoError`. Language interfaces such as `Error` and `Convert` are reserved too. [E0026](../diagnostics/E0026.md)
+- A function cannot take the name `print`, `eprint`, `panic`, `read_line`, `read_file`, `write_file`, `dbg`, `exchange` or `assert` ([Input and output](io.md), [Files](errors.md#files), [Testing and verification](testing.md)). [E0034](../diagnostics/E0034.md)
 - A function cannot be named `_`. [E0080](../diagnostics/E0080.md)
 - A binding or a parameter can take the name of a function or a struct. In a call, the innermost binding hides the function or the struct ([Shadowing](statements.md#shadowing)).
 
@@ -484,7 +484,7 @@ These are all the ways a Sisu program can panic, and how to avoid each one:
 | `xs.sum()` on an integer array | the sum overflows the element type | widen elements into a larger integer in a loop |
 | `panic(msg)`, `todo` | always | deliberate panics |
 | `assert(cond)`, `assert(cond, msg)` | `cond` is `false` | check the condition first |
-| `print`, `eprint`, `read_line` | a write to stdout or a read fails (except SIGPIPE or closed stdout) | none for these |
+| `print`, `eprint`, `read_line` | a write to stdout or a read fails (except SIGPIPE or closed stdout) | none for these; `read_file` and `write_file` return `IoError` |
 | Conversions, `f32`/`f64` math, `min`, `max`, `clamp`, rotations, wrapping methods, `pop` | never | conversions return an optional when they can fail |
 
 Out-of-memory aborts and stack overflow are not panics.

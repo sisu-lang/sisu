@@ -497,7 +497,7 @@ fn main() {
 
 ### Results today
 
-`T | E`, `Result<T, E>`, `fail`, `?`, `?.` on results, and `main() -> unit | E` work today. `Error` (with default `source` returning `None`), `Convert<T>`, and `extend string: Error {}` are in `lang.sisu` and the prelude. `read_file`, `write_file`, `IoError`, `AnyError`, `.context()`, error return traces, and `@from` are still planned ([Errors and Result](errors.md)).
+`T | E`, `Result<T, E>`, `fail`, `?`, `?.` on results, `read_file`, `write_file`, `IoError`, and `main() -> unit | E` work today. `Error` (with default `source` returning `None`), `Convert<T>`, and `extend string: Error {}` are in `lang.sisu` and the prelude. `AnyError`, `.context()`, error return traces, and `@from` are still planned ([Errors and Result](errors.md)).
 
 ```sisu
 fn divide(a: i64, b: i64) -> i64 | string {
@@ -716,6 +716,7 @@ fn main() {
 | `char` | `i64` | `i64` | Never. The result is the code point |
 | `i64` | `char` | `char?` | The value is not a Unicode scalar value |
 | `[char]` | `string` | `string` | Never |
+| `string` | an integer type | `To?` | Not an optional `-` (signed only) followed by ASCII digits fitting in `To` |
 
 Every pair of number types converts directly. Only `char` converts through `i64`, such as `u32(i64(c))`.
 

@@ -349,6 +349,6 @@ fn main() -> unit | IoError {
 
 `IoError` is an enum that conforms to `Error`. It has the variants `NotFound(path)`, `PermissionDenied(path)`, `NotUtf8(path)` and `Other(path, reason)`. A path with a NUL character fails with `Other` and the reason `the path contains a NUL character`, before any system call.
 
-`write_file` is not atomic. A failure part way can leave a partial file. A program cannot declare its own top-level `read_file`, `write_file`, `Error`, `Convert`, `AnyError`, `ContextError` or `IoError` ([E0026](../diagnostics/E0026.md)).
+`write_file` is not atomic. A failure part way can leave a partial file. A program cannot declare its own top-level `read_file` or `write_file` ([E0034](../diagnostics/E0034.md)), or `Error`, `Convert`, `AnyError`, `ContextError` or `IoError` ([E0026](../diagnostics/E0026.md)).
 
 These functions give a program no file handle. A program cannot append to a file, read it line by line or move inside it. The functions `print`, `eprint` and `read_line` keep their rules ([Input and output](io.md)).

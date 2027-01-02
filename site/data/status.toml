@@ -187,7 +187,12 @@ state = "works"
 notes = [["ADR 0065", "docs/adr/0065-interface-extensions-and-iterators.md"], ["Reference: closures", "docs/reference/closures.md#iterator-methods"]]
 
 [[area.feature]]
-text = "Errors with <code>T | E</code> (<code>Result</code>) and <code>?</code>"
+text = "Errors with <code>T | E</code> (<code>Result</code>), <code>?</code>, <code>fail</code>, <code>IoError</code>, <code>read_file</code>, <code>write_file</code> and string-to-integer parsing (<code>i8</code> to <code>u64</code>)"
+state = "works"
+notes = [["ADR 0051", "docs/adr/0051-a-failure-is-written-t-or-e.md"], ["Reference: errors", "docs/reference/errors.md"], ["Reference: types", "docs/reference/types.md#parsing-a-string"]]
+
+[[area.feature]]
+text = "<code>AnyError</code>, <code>.context()</code>, <code>@from</code> and error return traces"
 state = "planned"
 horizon = "horizon-1"
 notes = [["ADR 0051", "docs/adr/0051-a-failure-is-written-t-or-e.md"], ["Roadmap: Horizon 1", "docs/roadmap.md#horizon-1-core-language-and-correctness"], ["Reference: errors", "docs/reference/errors.md"]]
@@ -275,7 +280,7 @@ state = "works"
 notes = [["Roadmap: streams and arguments", "docs/roadmap.md"]]
 
 [[area.feature]]
-text = "Text as characters, bytes and words"
+text = "Text as characters, bytes, words and lines"
 state = "works"
 notes = [["ADR 0014", "docs/adr/0014-strings-are-utf-8-values.md"], ["ADR 0016", "docs/adr/0016-word-functions-trust-the-utf-8-invariant.md"]]
 
