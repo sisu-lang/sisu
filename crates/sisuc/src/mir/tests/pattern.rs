@@ -1276,6 +1276,23 @@ fn is_alternatives_in_if_should_lower_without_tried_loop_or_bool_temp() {
     );
 }
 
+fn verify_checked(src: &str) -> tir::Program {
+    let prelude = crate::front_end::prelude_program(crate::front_end::PRELUDE_SOURCE);
+    let parsed = crate::parser::parse_ok(src);
+    let (checked, diags) =
+        crate::check::check_with_mode(&parsed, &prelude, src, &[], tir::CompileMode::Verify, false);
+    assert!(diags.is_empty(), "{diags:?}");
+    let mut checked = checked.expect("source should check");
+    let _map = crate::coverage::number_program(&mut checked);
+    crate::mono::instantiate_with_mode(checked, tir::CompileMode::Verify)
+        .expect("source should monomorphize")
+}
+
+fn verify_mir(src: &str) -> Program {
+    let mono = verify_checked(src);
+    build_for_mode(&mono, tir::CompileMode::Verify)
+}
+
 #[test]
 fn lower_let_chain_in_verify_mode_should_emit_clause_cover_points() {
     let src = "\
@@ -1293,16 +1310,7 @@ fn t() {
     assert(check(E.B, None, false) == 0)
 }
 ";
-    let prelude = crate::front_end::prelude_program(crate::front_end::PRELUDE_SOURCE);
-    let parsed = crate::parser::parse_ok(src);
-    let (checked, diags) =
-        crate::check::check_with_mode(&parsed, &prelude, src, &[], tir::CompileMode::Verify, false);
-    assert!(diags.is_empty(), "{diags:?}");
-    let mut checked = checked.expect("source should check");
-    let _map = crate::coverage::number_program(&mut checked);
-    let mono = crate::mono::instantiate_with_mode(checked, tir::CompileMode::Verify)
-        .expect("source should monomorphize");
-    let mir = build_for_mode(&mono, tir::CompileMode::Verify);
+    let mir = verify_mir(src);
     let f = func(&mir, "check");
     let covers = f
         .blocks
@@ -1311,6 +1319,193 @@ fn t() {
         .filter(|s| matches!(s, Statement::Cover(_)))
         .count();
     assert_eq!(covers, 7, "expected exact clause cover statements in {f:?}");
+}
+
+#[test]
+fn cond_and_or_in_verify_mode_should_emit_short_circuit_and_fallthrough_cover_points() {
+    // GIVEN `&&`, `||`, and nested `is` conditions compiled in `CompileMode::Verify`
+    // WHEN MIR lowering runs `lower_cond_branch`
+    // THEN each function emits `Statement::Cover` points for short-circuit and fall-through edges
+    let src = "\
+fn check_and(a: bool, b: bool) -> i64 {
+    if a && b { 1 } else { 0 }
+}
+fn check_or(a: bool, b: bool) -> i64 {
+    if a || b { 1 } else { 0 }
+}
+fn check_nested_is(x: i64, y: i64) -> i64 {
+    if x is 1 && y is 2 {
+        1
+    } else if x is 3 || y is 4 {
+        2
+    } else {
+        0
+    }
+}
+@test
+fn t() {
+    assert(check_and(true, true) == 1)
+    assert(check_or(false, true) == 1)
+    assert(check_nested_is(1, 2) == 1)
+}
+";
+    let mir = verify_mir(src);
+    for (name, min_covers) in [("check_and", 4), ("check_or", 4), ("check_nested_is", 6)] {
+        let f = func(&mir, name);
+        let covers = f
+            .blocks
+            .iter()
+            .flat_map(|b| &b.stmts)
+            .filter(|s| matches!(s, Statement::Cover(_)))
+            .count();
+        assert!(
+            covers >= min_covers,
+            "expected at least {min_covers} cover points in {name}, got {covers}:\n{f:?}"
+        );
+    }
+}
+
+fn cond_expr_mut<'a>(program: &'a mut tir::Program, name: &str) -> &'a mut tir::Expr {
+    let f = program
+        .functions
+        .iter_mut()
+        .find(|f| f.name == name)
+        .unwrap_or_else(|| panic!("no function {name}"));
+    let body = f.body.value.as_mut().expect("function should have a body");
+    match &mut body.kind {
+        tir::ExprKind::If { clauses, .. } => match &mut clauses[0] {
+            tir::CondClause::Cond { expr, .. } => expr,
+            other => panic!("expected Cond clause in {name}, got {other:?}"),
+        },
+        other => panic!("expected If body in {name}, got {other:?}"),
+    }
+}
+
+#[test]
+fn cond_diverging_should_lower_without_branch_or_unreachable_edges() {
+    // GIVEN synthetic TIR conditions with a diverging `is` scrutinee and a diverging `&&` lhs
+    // (which the front-end checker rejects with `NoValue`)
+    // WHEN MIR lowering runs `lower_cond_branch` in `CompileMode::Verify`
+    // THEN lowering emits the diverging terminator without unreachable branch blocks
+    let src = "\
+fn div_is(x: i64) -> i64 {
+    if x is 1 { 1 } else { 0 }
+}
+fn div_and(a: bool, b: bool) -> i64 {
+    if a && b { 1 } else { 0 }
+}
+@test
+fn t() {
+    assert(div_is(1) == 1)
+    assert(div_and(true, true) == 1)
+}
+";
+    let mut mono = verify_checked(src);
+    if let tir::ExprKind::Is { scrutinee, .. } = &mut cond_expr_mut(&mut mono, "div_is").kind {
+        let span = scrutinee.span;
+        **scrutinee = tir::Expr::new(
+            tir::ExprKind::Panic(Box::new(tir::Expr::new(
+                tir::ExprKind::Str("x".into()),
+                Type::STRING,
+                span,
+            ))),
+            Type::UNIT,
+            span,
+        );
+    } else {
+        panic!("expected `is` condition in div_is");
+    }
+    let div_and_cond = cond_expr_mut(&mut mono, "div_and");
+    if let tir::ExprKind::Binary { lhs, .. } = &mut div_and_cond.kind {
+        let span = lhs.span;
+        **lhs = tir::Expr::new(
+            tir::ExprKind::Return(Some(Box::new(tir::Expr::new(
+                tir::ExprKind::Int(0),
+                Type::I64,
+                span,
+            )))),
+            Type::UNIT,
+            span,
+        );
+        let kind = std::mem::replace(&mut div_and_cond.kind, tir::ExprKind::Unit);
+        *div_and_cond = tir::Expr::new(kind, div_and_cond.ty, div_and_cond.span);
+    } else {
+        panic!("expected `&&` condition in div_and");
+    }
+    if let Some(body) = mono
+        .functions
+        .iter_mut()
+        .find(|f| f.name == "div_and")
+        .and_then(|f| f.body.value.as_mut())
+    {
+        let kind = std::mem::replace(&mut body.kind, tir::ExprKind::Unit);
+        **body = tir::Expr::new(kind, body.ty, body.span);
+    }
+    let mir = build_for_mode(&mono, tir::CompileMode::Verify);
+    assert!(
+        func(&mir, "div_is")
+            .blocks
+            .iter()
+            .any(|b| matches!(b.term, Terminator::Panic { .. })),
+        "div_is should terminate with Panic"
+    );
+    assert!(
+        func(&mir, "div_and")
+            .blocks
+            .iter()
+            .all(|b| !matches!(b.term, Terminator::Branch { .. })),
+        "div_and should not emit a branch after diverging lhs"
+    );
+}
+
+#[test]
+fn cond_irrefutable_is_should_lower_without_failure_block() {
+    // GIVEN synthetic TIR conditions with irrefutable `is _` patterns (which the front-end
+    // checker rejects with `AlwaysMatches`)
+    // WHEN MIR lowering runs `lower_cond_branch` in `CompileMode::Verify`
+    // THEN lowering emits no value switch for the wildcard `is`
+    let src = "\
+fn always_is(x: i64) -> i64 {
+    if x is 1 { 1 } else { 0 }
+}
+fn always_is_and(x: i64, b: bool) -> i64 {
+    if x is 1 && b { 1 } else { 0 }
+}
+fn always_is_or(x: i64, b: bool) -> i64 {
+    if x is 1 || b { 1 } else { 0 }
+}
+@test
+fn t() {
+    assert(always_is(1) == 1)
+    assert(always_is_and(1, true) == 1)
+    assert(always_is_or(1, false) == 1)
+}
+";
+    let mut mono = verify_checked(src);
+    if let tir::ExprKind::Is { pattern, .. } = &mut cond_expr_mut(&mut mono, "always_is").kind {
+        pattern.kind = tir::PatternKind::Wild;
+    } else {
+        panic!("expected `is` condition in always_is");
+    }
+    for name in ["always_is_and", "always_is_or"] {
+        if let tir::ExprKind::Binary { lhs, .. } = &mut cond_expr_mut(&mut mono, name).kind
+            && let tir::ExprKind::Is { pattern, .. } = &mut lhs.kind
+        {
+            pattern.kind = tir::PatternKind::Wild;
+        } else {
+            panic!("expected `is` on lhs of binary condition in {name}");
+        }
+    }
+    let mir = build_for_mode(&mono, tir::CompileMode::Verify);
+    for name in ["always_is", "always_is_and", "always_is_or"] {
+        let f = func(&mir, name);
+        assert!(
+            f.blocks
+                .iter()
+                .all(|b| !matches!(b.term, Terminator::SwitchValue { .. })),
+            "{name} should not emit a switch for wildcard `is`"
+        );
+    }
 }
 
 #[test]

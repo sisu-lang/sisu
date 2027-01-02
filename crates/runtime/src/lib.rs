@@ -1756,6 +1756,7 @@ mod tests {
                 .expect("the pipe should return all formatted bytes");
             got
         });
+        super::eprint_fmt_to(fd, format_args!(""));
         super::eprint_fmt_to(fd, format_args!("{short}"));
         super::eprint_fmt_to(fd, format_args!("prefix:{long_body}:suffix\n"));
         drop(writer);
@@ -2189,6 +2190,10 @@ mod tests {
             "\u{FFFD}\n         a"
         );
         assert_eq!(format!("{}", IndentedLossyUtf8(b"a\n")), "a\n         ");
+        assert_eq!(
+            format!("{}", IndentedLossyUtf8(b"a\xFF\nb")),
+            "a\u{FFFD}\n         b"
+        );
         assert_eq!(format!("{}", IndentedLossyUtf8(b"")), "");
     }
 }

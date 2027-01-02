@@ -126,6 +126,31 @@ fn nonneg_should_reject_parameters_and_unsafe_operations() {
 }
 
 #[test]
+fn nonneg_should_propagate_or_constraints_for_bit_and() {
+    // GIVEN `BitAnd` locals whose operands start as candidates in Pass 2, with one or both
+    // later disqualified
+    // WHEN `mir::nonneg::analyze` runs Pass 3 propagation
+    // THEN the result stays non-negative while either operand stays valid, and flips to `false`
+    // only when both operands are disqualified
+    let src = "fn f(p: i64, flag: bool) -> i64 {\n\
+        let mut good = 0\n\
+        let mut bad1 = 0\n\
+        let mut bad2 = 0\n\
+        let z_right = good & bad1\n\
+        let z_left = bad1 & good\n\
+        let z_both = bad1 & bad2\n\
+        if flag {\n\
+            bad1 = p\n\
+            bad2 = p\n\
+        }\n\
+        good + z_right + z_left + z_both\n\
+    }";
+    assert!(local_flag(src, "f", "z_right"));
+    assert!(local_flag(src, "f", "z_left"));
+    assert!(!local_flag(src, "f", "z_both"));
+}
+
+#[test]
 fn nonneg_should_scale_near_linearly_on_copy_chain() {
     // GIVEN a chain of `n` `i64` locals copying from a non-negative base and a negative tail
     // WHEN `mir::nonneg::analyze` runs for doubling sizes

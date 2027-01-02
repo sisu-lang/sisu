@@ -11397,3 +11397,26 @@ fn main(args: [string]) {\n\
         "single-def `cur & 64` shift should keep @sisu.shift.* call at -O2:\n{wide_body}"
     );
 }
+
+#[test]
+fn bounds_check_should_keep_check_for_projected_place_and_negative_constant_index() {
+    // GIVEN array indexing with a struct field `xs[s.idx]` and a negative constant `xs[-1]`
+    // WHEN compiled to LLVM IR
+    // THEN both functions retain `@sisu_panic_bounds`
+    let src = "struct S { idx: i64 }\n\
+fn proj(xs: [i64], s: S) -> i64 { xs[s.idx] }\n\
+fn neg(xs: [i64]) -> i64 { xs[-1] }\n\
+fn main() {\n\
+    print(proj([1, 2], S(idx: 0)))\n\
+    print(neg([1, 2]))\n\
+}\n";
+    let context = Context::create();
+    let ir = compiled(&context, src).print_to_string().to_string();
+    for name in ["proj", "neg"] {
+        let body = function_body(&ir, &format!("@sisu.{name}("));
+        assert!(
+            body.contains("@sisu_panic_bounds("),
+            "{name} should retain @sisu_panic_bounds:\n{body}"
+        );
+    }
+}

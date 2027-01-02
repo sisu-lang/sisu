@@ -106,6 +106,216 @@ fn shifts_should_keep_checks_for_unsafe_locals() {
     );
 }
 
+fn find_local(f: &Function, name: &str) -> LocalId {
+    LocalId(
+        f.locals
+            .iter()
+            .position(|l| l.name.as_deref() == Some(name))
+            .unwrap_or_else(|| panic!("no local {name} in {}", f.name)),
+    )
+}
+
+#[test]
+fn shifts_should_terminate_on_copy_cycle_without_upgrading() {
+    // GIVEN two single-def `i64` locals forming a copy cycle `a = b; b = a` in synthetic MIR
+    // WHEN `mir::shifts::elide` runs
+    // THEN cycle detection returns `None`, leaves the shift checked, and certifies
+    let src = "fn f(w: u64, flag: bool) -> u64 {\n\
+        let a = 1\n\
+        let b = 2\n\
+        if flag { w >> a } else { w >> b }\n\
+    }";
+    let program = checked(src);
+    let mut mir = build(&program);
+    let f = mir
+        .functions
+        .iter_mut()
+        .find(|f| f.name == "f")
+        .expect("f should exist");
+    let a = find_local(f, "a");
+    let b = find_local(f, "b");
+    for block in &mut f.blocks {
+        for stmt in &mut block.stmts {
+            match stmt {
+                Statement::Assign {
+                    dest: Some(d),
+                    value,
+                } if *d == a => {
+                    *value = Rvalue::Use(read(b));
+                }
+                Statement::Assign {
+                    dest: Some(d),
+                    value,
+                } if *d == b => {
+                    *value = Rvalue::Use(read(a));
+                }
+                Statement::Assign {
+                    value: Rvalue::Binary { op, .. },
+                    ..
+                } if *op == BinaryOp::ShrUnchecked => *op = BinaryOp::Shr,
+                _ => {}
+            }
+        }
+    }
+    let muts: Vec<Vec<bool>> = mir.functions.iter().map(|g| g.muts.clone()).collect();
+    let idx = mir
+        .functions
+        .iter()
+        .position(|g| g.name == "f")
+        .expect("f should exist");
+    elide(&mut mir.functions[idx], &muts, &program);
+    let f = &mir.functions[idx];
+    assert_eq!(certify_in(f, &mir.functions), Ok(()));
+    let mut shifts = Vec::new();
+    for block in &f.blocks {
+        for stmt in &block.stmts {
+            if let Statement::Assign {
+                value: Rvalue::Binary { op, .. },
+                ..
+            } = stmt
+                && matches!(op, BinaryOp::Shr | BinaryOp::ShrUnchecked)
+            {
+                shifts.push(*op);
+            }
+        }
+    }
+    assert_eq!(shifts, vec![BinaryOp::Shr, BinaryOp::Shr]);
+}
+
+#[test]
+fn shifts_should_handle_projected_places_in_source() {
+    // GIVEN a struct field shift target, a projected mask operand, and an array element shift
+    // WHEN `mir::build` runs `mir::shifts::elide`
+    // THEN bounded masks upgrade and the unknown element shift stays checked
+    let src = "struct S { k: i64; v: u64 }\n\
+    fn f(s: S, arr: [i64], cur: i64) -> u64 {\n\
+        let bit = cur & 63\n\
+        let r1 = s.v >> bit\n\
+        let m_proj = s.k & 63\n\
+        let r2 = s.v >> m_proj\n\
+        let m_unk = arr[0]\n\
+        let r3 = s.v >> m_unk\n\
+        r1 + r2 + r3\n\
+    }";
+    let ops = shift_ops_in(src, "f");
+    assert_eq!(
+        ops,
+        vec![
+            BinaryOp::ShrUnchecked,
+            BinaryOp::ShrUnchecked,
+            BinaryOp::Shr,
+        ]
+    );
+}
+
+#[test]
+fn shifts_should_handle_const_mask_and_projected_operands_in_synthetic_mir() {
+    // GIVEN synthetic MIR with `m_cc = 63 & 15`, `m_proj = s.k & s.k`, `s.v >> m_cc`, and
+    // `s.v >> s.k`
+    // WHEN `mir::shifts::elide` runs
+    // THEN the constant-constant mask upgrades, projected operands stay checked, and MIR certifies
+    let synth_src = "struct S { k: i64; v: u64 }\n\
+    fn g(s: S, cur: i64) -> u64 {\n\
+        let m_cc = 1\n\
+        let m_proj = cur\n\
+        let r1 = s.v >> m_cc\n\
+        let r2 = s.v >> m_proj\n\
+        r1 + r2\n\
+    }";
+    let program = checked(synth_src);
+    let mut mir = build(&program);
+    let idx = mir
+        .functions
+        .iter()
+        .position(|g| g.name == "g")
+        .expect("g should exist");
+    let s = find_local(&mir.functions[idx], "s");
+    let m_cc = find_local(&mir.functions[idx], "m_cc");
+    let m_proj = find_local(&mir.functions[idx], "m_proj");
+    let k_idx = program.structs[0]
+        .fields
+        .iter()
+        .position(|field| field.label.as_deref() == Some("k"))
+        .expect("k field should exist");
+    let v_idx = program.structs[0]
+        .fields
+        .iter()
+        .position(|field| field.label.as_deref() == Some("v"))
+        .expect("v field should exist");
+    let s_k = Place {
+        local: s,
+        projections: vec![Projection::StructField { index: k_idx }],
+        borrow: false,
+        guard: false,
+    };
+    let s_v = Place {
+        local: s,
+        projections: vec![Projection::StructField { index: v_idx }],
+        borrow: false,
+        guard: false,
+    };
+    let mut seen_r1 = false;
+    for block in &mut mir.functions[idx].blocks {
+        for stmt in &mut block.stmts {
+            match stmt {
+                Statement::Assign {
+                    dest: Some(d),
+                    value,
+                } if *d == m_cc => {
+                    *value = Rvalue::Binary {
+                        op: BinaryOp::BitAnd,
+                        lhs: Operand::Const(Const::Int(63, Type::I64)),
+                        rhs: Operand::Const(Const::Int(15, Type::I64)),
+                        span: Span::new(0, 0),
+                    };
+                }
+                Statement::Assign {
+                    dest: Some(d),
+                    value,
+                } if *d == m_proj => {
+                    *value = Rvalue::Binary {
+                        op: BinaryOp::BitAnd,
+                        lhs: Operand::Read(s_k.clone()),
+                        rhs: Operand::Read(s_k.clone()),
+                        span: Span::new(0, 0),
+                    };
+                }
+                Statement::Assign {
+                    value: Rvalue::Binary { op, lhs, rhs, .. },
+                    ..
+                } if matches!(op, BinaryOp::Shr | BinaryOp::ShrUnchecked) => {
+                    *op = BinaryOp::Shr;
+                    if seen_r1 {
+                        *rhs = Operand::Read(s_k.clone());
+                    } else {
+                        *lhs = Operand::Read(s_v.clone());
+                        seen_r1 = true;
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+    let muts: Vec<Vec<bool>> = mir.functions.iter().map(|g| g.muts.clone()).collect();
+    elide(&mut mir.functions[idx], &muts, &program);
+    let f = &mir.functions[idx];
+    assert_eq!(certify_in(f, &mir.functions), Ok(()));
+    let mut ops = Vec::new();
+    for block in &f.blocks {
+        for stmt in &block.stmts {
+            if let Statement::Assign {
+                value: Rvalue::Binary { op, .. },
+                ..
+            } = stmt
+                && matches!(op, BinaryOp::Shr | BinaryOp::ShrUnchecked)
+            {
+                ops.push(*op);
+            }
+        }
+    }
+    assert_eq!(ops, vec![BinaryOp::ShrUnchecked, BinaryOp::Shr]);
+}
+
 #[test]
 fn shifts_should_scale_near_linearly_on_long_copy_chain() {
     // GIVEN a chain of `n` single-def locals copying a masked value into a shift
