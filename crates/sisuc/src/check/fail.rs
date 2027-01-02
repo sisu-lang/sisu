@@ -357,6 +357,7 @@ impl Checker<'_> {
             return false;
         };
         match (&expr.kind, head) {
+            (ast::ExprKind::DotVariant { .. }, crate::types::Nominal::Enum(_)) => true,
             (
                 ast::ExprKind::Field {
                     base,
