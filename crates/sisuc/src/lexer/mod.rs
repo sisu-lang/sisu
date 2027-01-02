@@ -2252,6 +2252,9 @@ fn symbol(c: char, chars: &mut Chars<'_>) -> Option<TokenKind> {
         RBracket, RParen, Semicolon, Shl, ShlEq, Shr, ShrEq, Slash, SlashEq, Star, StarEq,
         StarStar, Tilde,
     };
+    let q_before_range = c == '?'
+        && matches!(chars.peek(), Some(&(_, '.')))
+        && matches!(chars.clone().nth(1), Some((_, '.')));
     let mut eat = |want| chars.next_if(|&(_, n)| n == want).is_some();
     Some(match c {
         '+' if eat('=') => PlusEq,
@@ -2316,7 +2319,7 @@ fn symbol(c: char, chars: &mut Chars<'_>) -> Option<TokenKind> {
         ']' => RBracket,
         ';' => Semicolon,
         '@' => TokenKind::At,
-        '?' if eat('.') => QuestionDot,
+        '?' if !q_before_range && eat('.') => QuestionDot,
         '?' if eat('?') => QuestionQuestion,
         '?' => TokenKind::Question,
         _ => return None,

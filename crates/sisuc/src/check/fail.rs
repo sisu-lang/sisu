@@ -1,6 +1,8 @@
 //! Type-checking for `fail`, `?`, and `?.` on results, plus failure conversion checks.
 
+use super::expectation::Origin;
 use super::join::{Heading, JoinMember, Place};
+use super::names::{self, ItemId, Position, Resolved};
 use super::unused_names::Owner;
 use super::{Checked, Checker, Expectation, Poisoned};
 use crate::ast;
@@ -336,9 +338,9 @@ impl Checker<'_> {
         None
     }
 
-    /// Whether the program may write `extend From: Convert<To>` for `from`.
-    fn can_extend_convert(&self, from: Type) -> bool {
-        if self.is_move_only(from) {
+    /// Whether the program may write `extend From: Convert<To>` for `from` and `to`.
+    fn can_extend_convert(&self, from: Type, to: Type) -> bool {
+        if self.is_move_only(from) || self.is_move_only(to) {
             return false;
         }
         match crate::types::nominal(from).map(|(head, _)| head) {
@@ -346,6 +348,80 @@ impl Checker<'_> {
             Some(crate::types::Nominal::Enum(id)) => !self.is_result(id),
             Some(crate::types::Nominal::Any(_)) | None => false,
         }
+    }
+
+    /// Whether `expr` constructs a value of `target_err`'s own enum or struct without explicit
+    /// type arguments.
+    fn is_target_err_ctor(&self, expr: &ast::Expr, target_err: Type) -> bool {
+        let Some((head, _)) = crate::types::nominal(target_err) else {
+            return false;
+        };
+        match (&expr.kind, head) {
+            (
+                ast::ExprKind::Field {
+                    base,
+                    name: member,
+                    safe: false,
+                },
+                crate::types::Nominal::Enum(id),
+            ) => {
+                self.is_enum_base(base, id, Position::Path)
+                    && self.enums[id.0].index.contains_key(&member.name)
+            }
+            (
+                ast::ExprKind::MethodCall {
+                    receiver: base,
+                    method: member,
+                    types,
+                    safe: false,
+                    ..
+                },
+                crate::types::Nominal::Enum(id),
+            ) => {
+                types.is_empty()
+                    && self.is_enum_base(base, id, Position::PathCall)
+                    && self.enums[id.0].index.contains_key(&member.name)
+            }
+            (ast::ExprKind::Call { callee, types, .. }, crate::types::Nominal::Struct(id)) => {
+                types.is_empty()
+                    && matches!(
+                        self.meaning(callee.name, names::Site::new(Position::Callee, false)),
+                        Resolved::Item(ItemId::Struct(got)) if got == id
+                    )
+            }
+            (ast::ExprKind::Block(block), _) => {
+                super::tail(block).is_some_and(|tail| self.is_target_err_ctor(tail, target_err))
+            }
+            (
+                ast::ExprKind::If {
+                    then_block,
+                    else_block: Some(else_block),
+                    ..
+                }
+                | ast::ExprKind::IfLet {
+                    then_block,
+                    else_block: Some(else_block),
+                    ..
+                },
+                _,
+            ) => {
+                super::tail(then_block).is_some_and(|t| self.is_target_err_ctor(t, target_err))
+                    && super::tail(else_block)
+                        .is_some_and(|t| self.is_target_err_ctor(t, target_err))
+            }
+            _ => false,
+        }
+    }
+
+    fn is_enum_base(&self, base: &ast::Expr, id: tir::EnumId, pos: Position) -> bool {
+        matches!(
+            &base.kind,
+            ast::ExprKind::Name(name)
+                if matches!(
+                    self.meaning(*name, names::Site::new(pos, false)),
+                    Resolved::Item(ItemId::Enum(got)) if got == id
+                )
+        )
     }
 
     /// Builds the `NoConversion` help according to the diagnostics table priority order.
@@ -386,7 +462,7 @@ impl Checker<'_> {
                 expr,
             });
         }
-        if self.can_extend_convert(from) {
+        if self.can_extend_convert(from, to) {
             return Some(NoConversionHelp::Extend {
                 from: self.type_name(from),
                 to: self.type_name(to),
@@ -437,8 +513,13 @@ impl Checker<'_> {
                         });
                         return Err(never(reported));
                     }
+                    let expect = if self.is_target_err_ctor(operand, target_err) {
+                        Expectation::Required(target_err, Origin::None)
+                    } else {
+                        Expectation::Member
+                    };
                     let mut expr = self
-                        .expr(operand, Expectation::Member)
+                        .expr(operand, expect)
                         .map_err(|p| never(p.reported()))?;
                     let mut from = self.table.resolve(expr.ty);
                     if from == Type::NEVER {

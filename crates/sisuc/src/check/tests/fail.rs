@@ -1195,3 +1195,23 @@ fn apply_res<E: Error>(f: () -> i64 | E) -> i64 | E { f() }
     let codes: Vec<_> = ds.iter().map(Diagnostic::code).collect();
     assert_eq!(codes, vec![Code::CannotFail], "{ds:?}");
 }
+
+#[test]
+fn unit_result_closure_bare_return_should_report_return_needs_value() {
+    // GIVEN an annotated `unit | string` closure and an inferred-return closure settled to
+    // `unit | string` in its body
+    with_prelude();
+    let annotated = "fn main() {\n    let f: () -> unit | string = () => { if true { return }; print(\"\") }\n    let _ = f\n}\n";
+    let settled = "fn id_fn<T>(f: (T) -> T) -> (T) -> T { f }\nfn main() {\n    let _ = id_fn(x => { let y: unit | string = x; let _ = y; if true { return }; Ok(print(\"\")) })\n}\n";
+
+    // WHEN both closures use a bare `return`
+    // THEN the annotated closure stays clean and the inferred-return closure reports E0036
+    let (_, ds) = checked(annotated);
+    assert!(ds.is_empty(), "{ds:?}");
+    drop(single_code(
+        "settled unit result closure",
+        settled,
+        Code::ReturnNeedsValue,
+        "return",
+    ));
+}

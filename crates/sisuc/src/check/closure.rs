@@ -1288,11 +1288,7 @@ impl Checker<'_> {
         }
 
         if let Some(bare_span) = live_bare_return {
-            if let Some(target_ret) = settled_target
-                && !self
-                    .result_args(target_ret)
-                    .is_some_and(|(ok, _)| ok == Type::UNIT)
-            {
+            if let Some(target_ret) = settled_target {
                 for (_, value) in &extracted {
                     if let Some(checked) = value
                         && let Some(ty) = type_of(checked)

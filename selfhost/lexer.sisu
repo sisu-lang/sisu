@@ -342,7 +342,8 @@ fn symbol(c: char, mut text: Text) -> Kind? {
         ']' => Kind.RBracket
         ';' => Kind.Semicolon
         '@' => Kind.At
-        '?' => if eat(mut text, '.') {
+        '?' => if text.peek(0) == '.' && text.peek(1) != '.' {
+            let _ = text.next()
             Kind.QuestionDot
         } else if eat(mut text, '?') {
             Kind.QuestionQuestion
