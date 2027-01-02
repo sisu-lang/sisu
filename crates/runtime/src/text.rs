@@ -524,6 +524,173 @@ pub unsafe extern "C" fn sisu_word_next(
     skip_word(raw, first)
 }
 
+/// Next line at or after `at`: `(start, end, next_at)` where `bytes[start..end]` omits a
+/// trailing `\n` or `\r\n` and `next_at` is the offset after the line ending.
+fn line_step(bytes: &[u8], at: usize) -> Option<(usize, usize, usize)> {
+    let rest = bytes.get(at..)?;
+    if rest.is_empty() {
+        return None;
+    }
+    if let Some(rel) = rest.iter().position(|&b| b == b'\n') {
+        let nl = at + rel;
+        let end = if rel > 0 && bytes[nl - 1] == b'\r' {
+            nl - 1
+        } else {
+            nl
+        };
+        Some((at, end, nl + 1))
+    } else {
+        Some((at, bytes.len(), bytes.len()))
+    }
+}
+
+/// How many lines the `len` bytes at `bytes` hold, which is the length of the `[string]` that
+/// `lines()` returns. A line ends at `\n` or `\r\n`; a final line break does not start an empty
+/// last line, and a lone `\r` stays inside its line.
+///
+/// # Safety
+///
+/// `bytes` is not null and `len` bytes at it are readable and valid UTF-8.
+#[expect(
+    unsafe_code,
+    reason = "generated code calls this function by its unmangled symbol name"
+)]
+#[cfg_attr(not(test), unsafe(no_mangle))]
+pub unsafe extern "C" fn sisu_lines_count(bytes: *const u8, len: usize) -> usize {
+    // SAFETY: the caller promises `len` readable bytes at `bytes`.
+    let bytes = unsafe { std::slice::from_raw_parts(bytes, len) };
+    debug_assert!(
+        core::str::from_utf8(bytes).is_ok(),
+        "a string's bytes should be valid UTF-8"
+    );
+    if bytes.is_empty() {
+        return 0;
+    }
+    #[expect(
+        clippy::naive_bytecount,
+        reason = "the runtime avoids adding a dependency to count newlines"
+    )]
+    let newlines = bytes.iter().filter(|&&b| b == b'\n').count();
+    newlines + usize::from(!bytes.ends_with(b"\n"))
+}
+
+/// Returns a pointer to the next line at or after `*at` in `bytes[..len]`, writes its length to
+/// `out_len`, and advances `*at` past the line ending. When no line is left, writes `0` to
+/// `out_len`, leaves `*at` unchanged, and returns null.
+///
+/// # Safety
+///
+/// - `bytes` is not null and `len` bytes at it are readable and valid UTF-8.
+/// - `at` and `out_len` are non-null, aligned, and writable for one `usize`.
+/// - `*at` is 0 or a value written by an earlier call to this function for the same buffer.
+#[expect(
+    unsafe_code,
+    reason = "generated code calls this function by its unmangled symbol name"
+)]
+#[cfg_attr(not(test), unsafe(no_mangle))]
+pub unsafe extern "C" fn sisu_line_next(
+    bytes: *const u8,
+    len: usize,
+    at: *mut usize,
+    out_len: *mut usize,
+) -> *const u8 {
+    // SAFETY: the caller promises `len` readable bytes at `bytes`.
+    let raw = unsafe { std::slice::from_raw_parts(bytes, len) };
+    // SAFETY: the caller promises `at` is non-null, aligned, and readable/writable.
+    let pos = unsafe { at.read() };
+    let Some((start, end, next_at)) = line_step(raw, pos) else {
+        // SAFETY: the caller promises `out_len` is non-null, aligned, and writable.
+        unsafe { out_len.write(0) };
+        return std::ptr::null();
+    };
+    // SAFETY: the caller promises `at` is non-null, aligned, and writable.
+    unsafe { at.write(next_at) };
+    // SAFETY: the caller promises `out_len` is non-null, aligned, and writable.
+    unsafe { out_len.write(end - start) };
+    raw[start..].as_ptr()
+}
+
+/// Parses one or more ASCII decimal digits into a `u64`, returning `None` on empty input, any
+/// non-digit byte, or overflow past `u64::MAX`.
+fn parse_ascii_u64(bytes: &[u8]) -> Option<u64> {
+    if bytes.is_empty() {
+        return None;
+    }
+    let mut value: u64 = 0;
+    for &byte in bytes {
+        if !byte.is_ascii_digit() {
+            return None;
+        }
+        value = value.checked_mul(10)?.checked_add(u64::from(byte - b'0'))?;
+    }
+    Some(value)
+}
+
+/// Parses an optional `-` followed by one or more ASCII decimal digits into an `i64`.
+fn parse_i64(bytes: &[u8]) -> Option<i64> {
+    if let Some(rest) = bytes.strip_prefix(b"-") {
+        let mag = parse_ascii_u64(rest)?;
+        let min_mag = 1_u64 << 63;
+        if mag > min_mag {
+            return None;
+        }
+        if mag == min_mag {
+            return Some(i64::MIN);
+        }
+        return Some(-i64::try_from(mag).ok()?);
+    }
+    i64::try_from(parse_ascii_u64(bytes)?).ok()
+}
+
+/// Parses `bytes[..len]` as a base-10 signed integer: an optional leading `-` followed by one or
+/// more ASCII digits whose value fits in `[i64::MIN, i64::MAX]`. Rejects `+`, whitespace,
+/// underscores, and `0x`. Writes the value to `out` and returns `true` on success; leaves `out`
+/// unchanged and returns `false` on failure.
+///
+/// # Safety
+///
+/// - `bytes` is not null and `len` bytes at it are readable.
+/// - `out` is non-null, aligned, and writable for one `i64`.
+#[expect(
+    unsafe_code,
+    reason = "generated code calls this function by its unmangled symbol name"
+)]
+#[cfg_attr(not(test), unsafe(no_mangle))]
+pub unsafe extern "C" fn sisu_parse_i64(bytes: *const u8, len: usize, out: *mut i64) -> bool {
+    // SAFETY: the caller promises `len` readable bytes at `bytes`.
+    let raw = unsafe { std::slice::from_raw_parts(bytes, len) };
+    let Some(value) = parse_i64(raw) else {
+        return false;
+    };
+    // SAFETY: the caller promises `out` is non-null, aligned, and writable.
+    unsafe { out.write(value) };
+    true
+}
+
+/// Parses `bytes[..len]` as a base-10 unsigned integer: one or more ASCII digits whose value fits
+/// in `[0, u64::MAX]`. Rejects `-`, `+`, whitespace, underscores, and `0x`. Writes the value to
+/// `out` and returns `true` on success; leaves `out` unchanged and returns `false` on failure.
+///
+/// # Safety
+///
+/// - `bytes` is not null and `len` bytes at it are readable.
+/// - `out` is non-null, aligned, and writable for one `u64`.
+#[expect(
+    unsafe_code,
+    reason = "generated code calls this function by its unmangled symbol name"
+)]
+#[cfg_attr(not(test), unsafe(no_mangle))]
+pub unsafe extern "C" fn sisu_parse_u64(bytes: *const u8, len: usize, out: *mut u64) -> bool {
+    // SAFETY: the caller promises `len` readable bytes at `bytes`.
+    let raw = unsafe { std::slice::from_raw_parts(bytes, len) };
+    let Some(value) = parse_ascii_u64(raw) else {
+        return false;
+    };
+    // SAFETY: the caller promises `out` is non-null, aligned, and writable.
+    unsafe { out.write(value) };
+    true
+}
+
 /// Prints the `len` bytes at `bytes` and a newline to standard output. Sisu's `print` calls
 /// this for a `string` argument. It writes the bytes as they are, zero bytes included.
 ///
@@ -589,9 +756,10 @@ mod tests {
     use std::borrow::Cow;
 
     use super::{
-        INT_BYTES, repair, sisu_pad, sisu_str_compare, sisu_utf8_count, sisu_utf8_decode,
-        sisu_utf8_encode, sisu_utf8_len, sisu_word_next, sisu_words_count, sisu_words_scan,
-        sisu_write_bool, sisu_write_char, sisu_write_int, sisu_write_str, sisu_write_u64, u64_text,
+        INT_BYTES, repair, sisu_line_next, sisu_lines_count, sisu_pad, sisu_parse_i64,
+        sisu_parse_u64, sisu_str_compare, sisu_utf8_count, sisu_utf8_decode, sisu_utf8_encode,
+        sisu_utf8_len, sisu_word_next, sisu_words_count, sisu_words_scan, sisu_write_bool,
+        sisu_write_char, sisu_write_int, sisu_write_str, sisu_write_u64, u64_text,
     };
 
     /// The number of bytes of `buffer` before `end`, which a writer returned for `buffer`.
@@ -914,6 +1082,138 @@ mod tests {
         ];
         for (a, b, want) in rows {
             assert_eq!(compare(a, b), want, "{a:?} against {b:?}");
+        }
+    }
+
+    fn lines(text: &str) -> Vec<&str> {
+        let (bytes, len) = (text.as_ptr(), text.len());
+        // SAFETY: `text` is valid UTF-8 and readable for its length.
+        #[expect(unsafe_code, reason = "calls the runtime's C ABI function")]
+        let count = unsafe { sisu_lines_count(bytes, len) };
+        let (mut found, mut at) = (Vec::new(), 0);
+        for _ in 0..count {
+            let mut line_len = 0;
+            // SAFETY: `text` is valid UTF-8, `at` starts at 0 and advances by `sisu_line_next`,
+            // and both out pointers are writable.
+            #[expect(unsafe_code, reason = "calls the runtime's C ABI function")]
+            let ptr = unsafe { sisu_line_next(bytes, len, &raw mut at, &raw mut line_len) };
+            assert!(!ptr.is_null(), "expected a line for {text:?}");
+            // SAFETY: `ptr` points into `text` for `line_len` bytes.
+            #[expect(unsafe_code, reason = "reads the line slice returned by the C ABI")]
+            let slice = unsafe { std::slice::from_raw_parts(ptr, line_len) };
+            found.push(std::str::from_utf8(slice).expect("a line should be valid UTF-8"));
+        }
+        let mut extra_len = usize::MAX;
+        let saved_at = at;
+        // SAFETY: `text` is valid UTF-8, `at` is at the end, and both out pointers are writable.
+        #[expect(unsafe_code, reason = "calls the runtime's C ABI function")]
+        let end_ptr = unsafe { sisu_line_next(bytes, len, &raw mut at, &raw mut extra_len) };
+        assert!(end_ptr.is_null(), "expected null past end for {text:?}");
+        assert_eq!((extra_len, at), (0, saved_at), "{text:?}");
+        found
+    }
+
+    fn parse_i64_value(text: &str) -> Option<i64> {
+        let mut out = -123_i64;
+        // SAFETY: `text` is non-null and readable for its length, and `out` is writable.
+        #[expect(unsafe_code, reason = "calls the runtime's C ABI function")]
+        let ok = unsafe { sisu_parse_i64(text.as_ptr(), text.len(), &raw mut out) };
+        if ok {
+            Some(out)
+        } else {
+            assert_eq!(out, -123, "failed parse must leave out unchanged");
+            None
+        }
+    }
+
+    fn parse_u64_value(text: &str) -> Option<u64> {
+        let mut out = 456_u64;
+        // SAFETY: `text` is non-null and readable for its length, and `out` is writable.
+        #[expect(unsafe_code, reason = "calls the runtime's C ABI function")]
+        let ok = unsafe { sisu_parse_u64(text.as_ptr(), text.len(), &raw mut out) };
+        if ok {
+            Some(out)
+        } else {
+            assert_eq!(out, 456, "failed parse must leave out unchanged");
+            None
+        }
+    }
+
+    /// GIVEN strings with LF, CRLF, empty lines, trailing breaks, and lone CR characters
+    /// WHEN `sisu_lines_count` and `sisu_line_next` scan each string
+    /// THEN they split on `\n` and `\r\n`, drop a trailing line break, and keep a lone `\r`
+    #[test]
+    fn lines_should_match_str_lines_but_keep_a_lone_cr() {
+        let rows: [(&str, &[&str]); 12] = [
+            ("", &[]),
+            ("\n", &[""]),
+            ("\r\n", &[""]),
+            ("a\n", &["a"]),
+            ("a\r", &["a\r"]),
+            ("a\rb", &["a\rb"]),
+            ("a\r\nb", &["a", "b"]),
+            ("a\n\nb", &["a", "", "b"]),
+            ("a\r\n\r\n", &["a", ""]),
+            ("a\r\r\n", &["a\r"]),
+            ("a", &["a"]),
+            ("a\nb", &["a", "b"]),
+        ];
+        for (text, want) in rows {
+            assert_eq!(lines(text), want, "{text:?}");
+        }
+    }
+
+    /// GIVEN valid and invalid signed integer strings
+    /// WHEN `sisu_parse_i64` parses each string
+    /// THEN only an optional `-` plus ASCII digits within `[i64::MIN, i64::MAX]` succeeds
+    #[test]
+    fn parse_i64_should_accept_only_ascii_digits() {
+        let rows: [(&str, Option<i64>); 16] = [
+            ("42", Some(42)),
+            ("-7", Some(-7)),
+            ("-0", Some(0)),
+            ("007", Some(7)),
+            ("9223372036854775807", Some(i64::MAX)),
+            ("-9223372036854775808", Some(i64::MIN)),
+            ("9223372036854775808", None),
+            ("-9223372036854775809", None),
+            ("", None),
+            ("-", None),
+            ("+1", None),
+            (" 1", None),
+            ("1 ", None),
+            ("1_0", None),
+            ("0x1", None),
+            ("١٢", None),
+        ];
+        for (text, want) in rows {
+            assert_eq!(parse_i64_value(text), want, "{text:?}");
+        }
+    }
+
+    /// GIVEN valid and invalid unsigned integer strings
+    /// WHEN `sisu_parse_u64` parses each string
+    /// THEN only ASCII digits within `[0, u64::MAX]` succeed and signs are rejected
+    #[test]
+    fn parse_u64_should_accept_only_ascii_digits() {
+        let rows: [(&str, Option<u64>); 14] = [
+            ("0", Some(0)),
+            ("007", Some(7)),
+            ("42", Some(42)),
+            ("18446744073709551615", Some(u64::MAX)),
+            ("18446744073709551616", None),
+            ("-0", None),
+            ("-1", None),
+            ("", None),
+            ("+1", None),
+            (" 1", None),
+            ("1 ", None),
+            ("1_0", None),
+            ("0x1", None),
+            ("١٢", None),
+        ];
+        for (text, want) in rows {
+            assert_eq!(parse_u64_value(text), want, "{text:?}");
         }
     }
 }
