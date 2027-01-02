@@ -117,8 +117,8 @@ jobs:
           }
 
           #[unsafe(no_mangle)]
-          pub extern "C" fn sisu_stack_probe() -> usize {
-              psm::stack_pointer() as usize
+          pub extern "C" fn sisu_stack_probe() -> libc::c_int {
+              (psm::stack_pointer() as usize & 0x7f) as libc::c_int
           }
           '@ | Set-Content -Path (Join-Path $probe "src/lib.rs") -Encoding ascii
 
@@ -209,8 +209,8 @@ jobs:
             }
           }
 
-          $url = "https://github.com/llvm/llvm-project/releases/download/llvmorg-23.1.5/clang+llvm-23.1.5-x86_64-pc-windows-msvc.tar.zst"
-          $archive = Join-Path $env:RUNNER_TEMP "official-llvm.tar.zst"
+          $url = "https://github.com/llvm/llvm-project/releases/download/llvmorg-23.1.5/clang+llvm-23.1.5-x86_64-pc-windows-msvc.tar.xz"
+          $archive = Join-Path $env:RUNNER_TEMP "official-llvm.tar.xz"
           $dest = Join-Path $env:RUNNER_TEMP "official-llvm"
           New-Item -ItemType Directory -Force -Path $dest | Out-Null
 
@@ -342,7 +342,7 @@ jobs:
 
           $top = "llvm-project-23.1.5.src"
           & tar.exe -xf $srcArchive -C $srcRoot --strip-components=1 `
-            "$top/llvm" "$top/cmake" "$top/third-party"
+            "$top/llvm" "$top/cmake" "$top/third-party" "$top/libc"
           if ($LASTEXITCODE -ne 0) { throw "source extract failed" }
           Remove-Item -Force $srcArchive
           $tExtract = (Get-Date) - $t0
@@ -475,6 +475,11 @@ jobs:
           #[unsafe(no_mangle)]
           pub unsafe extern "C" fn sisu_free_fast(ptr: *mut u8) {
               unsafe { mi_free(ptr) }
+          }
+
+          #[unsafe(no_mangle)]
+          pub extern "C" fn sisu_stack_probe() -> libc::c_int {
+              (psm::stack_pointer() as usize & 0x7f) as libc::c_int
           }
           '@ | Set-Content -Path (Join-Path $rtDir "src/lib.rs") -Encoding ascii
 
