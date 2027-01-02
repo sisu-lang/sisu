@@ -23,8 +23,8 @@ use super::{
 use super::{array, number, string};
 use crate::ast::{self, ExprKind};
 use crate::diagnostic::{
-    BlockBound, CYCLE_SHOWN, CalleeSignature, Code, Definition, Diagnostic, DiagnosticKind,
-    MethodReceiver, ReceiverArgument, Suggestion, TypeReceiver, alias, suggestion,
+    BlockBound, CalleeSignature, Code, Definition, Diagnostic, DiagnosticKind, MethodReceiver,
+    ReceiverArgument, Suggestion, TypeReceiver, alias, cap_shown, suggestion,
 };
 use crate::lang::{self, Dispatch};
 use crate::source::Span;
@@ -2294,7 +2294,7 @@ impl Checker<'_> {
             sig.header.in_prelude(),
         );
         CalleeSignature {
-            span: sig.header,
+            span: sig.span,
             missing,
             omitted,
         }
@@ -2315,7 +2315,7 @@ impl Checker<'_> {
             req.span.in_prelude(),
         );
         CalleeSignature {
-            span: req.span,
+            span: req.name.span,
             missing,
             omitted,
         }
@@ -2338,11 +2338,7 @@ impl Checker<'_> {
         if total == 0 {
             return (Vec::new(), 0);
         }
-        let (take, omitted) = if total <= CYCLE_SHOWN + 1 {
-            (total, 0)
-        } else {
-            (CYCLE_SHOWN, total - CYCLE_SHOWN)
-        };
+        let (take, omitted) = cap_shown(total);
         let missing = params
             .iter()
             .zip(modes)

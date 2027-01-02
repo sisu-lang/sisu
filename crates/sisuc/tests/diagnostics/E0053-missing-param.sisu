@@ -1,6 +1,6 @@
-// GIVEN calls to `greet` and `bump` with wrong argument counts at 15:11, 16:11 and 17:5
+// GIVEN calls with too few, too many, `mut`/`move`, 6 missing and 7 missing parameters
 // WHEN `sisu check` runs on it
-// THEN it reports E0053 at 15:11, 16:11 and 17:5 with signature labels naming `mut` and `move` parameters
+// THEN it reports E0053 at 17:11, 18:11, 19:5, 20:5 and 21:5 with callee name spans
 struct Box: NoCopy {
     v: i64
 }
@@ -11,8 +11,12 @@ fn bump(a: i64, mut n: i64, move b: Box) {
     n += a + b.v
     print(n)
 }
+fn six(a: i64, b: i64, c: i64, d: i64, e: i64, f: i64) {}
+fn seven(a: i64, b: i64, c: i64, d: i64, e: i64, f: i64, g: i64) {}
 fn main() {
     print(greet("Ada"))
     print(greet("Ada", 2, 3))
     bump(1)
+    six()
+    seven()
 }

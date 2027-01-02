@@ -23,10 +23,10 @@ error[E0053]: `g` takes 1 argument, found 2
 117 |     let _n: i64 = g(1, 2)
     |                   ^^^^^^^
     |
-   ::: E0032-failed-call-result.sisu:70:1
+   ::: E0032-failed-call-result.sisu:70:4
     |
  70 | fn g(n: i64) -> [string] { [] }
-    | ------------------------- defined here
+    |    - defined here
 
 error[E0032]: expected `i64`, found `[string]`
    --> E0032-failed-call-result.sisu:117:19
@@ -155,10 +155,10 @@ error[E0053]: `Bx<i64>.get` takes 1 argument, found 2
 141 |     let _s: string = x.get(1, 2)
     |                      ^^^^^^^^^^^
     |
-   ::: E0032-failed-call-result.sisu:52:5
+   ::: E0032-failed-call-result.sisu:52:8
     |
  52 |     fn get(self, n: i64) -> T { self.v }
-    |     -------------------------- defined here
+    |        --- defined here
 
 error[E0032]: expected `string`, found `i64`
    --> E0032-failed-call-result.sisu:141:22
@@ -174,10 +174,10 @@ error[E0053]: `Bx<i64>.n` takes 1 argument, found 2
 144 |     let _s: string = x.n(1, 2)
     |                      ^^^^^^^^^
     |
-   ::: E0032-failed-call-result.sisu:53:5
+   ::: E0032-failed-call-result.sisu:53:8
     |
  53 |     fn n(self, k: i64) -> i64 { k }
-    |     -------------------------- defined here
+    |        - defined here
 
 error[E0032]: expected `string`, found `i64`
    --> E0032-failed-call-result.sisu:144:22
@@ -212,10 +212,10 @@ error[E0053]: `Named.name` takes 0 arguments, found 1
 150 |     let _k: i64 = n.name(1)
     |                   ^^^^^^^^^
     |
-   ::: E0032-failed-call-result.sisu:68:5
+   ::: E0032-failed-call-result.sisu:68:8
     |
  68 |     fn name(self) -> string
-    |     ----------------------- defined here
+    |        ---- defined here
 
 error[E0032]: expected `i64`, found `string`
    --> E0032-failed-call-result.sisu:150:19
@@ -231,10 +231,10 @@ error[E0053]: `Named.name` takes 0 arguments, found 1
 153 |     let _k: i64 = t.name(1)
     |                   ^^^^^^^^^
     |
-   ::: E0032-failed-call-result.sisu:68:5
+   ::: E0032-failed-call-result.sisu:68:8
     |
  68 |     fn name(self) -> string
-    |     ----------------------- defined here
+    |        ---- defined here
 
 error[E0032]: expected `i64`, found `string`
    --> E0032-failed-call-result.sisu:153:19
@@ -250,10 +250,10 @@ error[E0053]: `Named.name` takes 0 arguments, found 1
 156 |     n.name(1).push("a")
     |     ^^^^^^^^^
     |
-   ::: E0032-failed-call-result.sisu:68:5
+   ::: E0032-failed-call-result.sisu:68:8
     |
  68 |     fn name(self) -> string
-    |     ----------------------- defined here
+    |        ---- defined here
 
 error[E0063]: `string` has no method `push`
    --> E0032-failed-call-result.sisu:156:15
@@ -387,10 +387,10 @@ error[E0053]: `gen` takes 1 argument, found 2
 191 |     let _s: string = gen<i64>(1, 2)
     |                      ^^^^^^^^^^^^^^
     |
-   ::: E0032-failed-call-result.sisu:73:1
+   ::: E0032-failed-call-result.sisu:73:4
     |
  73 | fn gen<T>(t: T) -> [T] { [t] }
-    | ----------------------- defined here
+    |    --- defined here
 
 error[E0032]: expected `string`, found `[i64]`
    --> E0032-failed-call-result.sisu:191:22
@@ -418,10 +418,10 @@ error[E0053]: `g` takes 1 argument, found 2
 198 |     for _x in g(1, 2) {}
     |               ^^^^^^^
     |
-   ::: E0032-failed-call-result.sisu:70:1
+   ::: E0032-failed-call-result.sisu:70:4
     |
  70 | fn g(n: i64) -> [string] { [] }
-    | ------------------------- defined here
+    |    - defined here
 
 error[E0053]: `g` takes 1 argument, found 2
    --> E0032-failed-call-result.sisu:201:11
@@ -429,10 +429,10 @@ error[E0053]: `g` takes 1 argument, found 2
 201 |     match g(1, 2) { _ => {} }
     |           ^^^^^^^
     |
-   ::: E0032-failed-call-result.sisu:70:1
+   ::: E0032-failed-call-result.sisu:70:4
     |
  70 | fn g(n: i64) -> [string] { [] }
-    | ------------------------- defined here
+    |    - defined here
 
 error[E0124]: cannot `match` on `[string]`
    --> E0032-failed-call-result.sisu:201:11
@@ -462,10 +462,10 @@ error[E0053]: `b` takes 1 argument, found 2
 204 |     match b(1, 2) { 0 => {} }
     |           ^^^^^^^
     |
-   ::: E0032-failed-call-result.sisu:72:1
+   ::: E0032-failed-call-result.sisu:72:4
     |
  72 | fn b(n: i64) -> i64 { n }
-    | -------------------- defined here
+    |    - defined here
 
 error[E0053]: `b` takes 1 argument, found 2
    --> E0032-failed-call-result.sisu:207:8
@@ -473,10 +473,10 @@ error[E0053]: `b` takes 1 argument, found 2
 207 |     if b(1, 2) {}
     |        ^^^^^^^
     |
-   ::: E0032-failed-call-result.sisu:72:1
+   ::: E0032-failed-call-result.sisu:72:4
     |
  72 | fn b(n: i64) -> i64 { n }
-    | -------------------- defined here
+    |    - defined here
 
 error[E0032]: expected `bool`, found `i64`
    --> E0032-failed-call-result.sisu:207:8
@@ -490,10 +490,10 @@ error[E0053]: `o` takes 1 argument, found 2
 210 |     let _s: string = o(1, 2) ?? 0
     |                      ^^^^^^^
     |
-   ::: E0032-failed-call-result.sisu:71:1
+   ::: E0032-failed-call-result.sisu:71:4
     |
  71 | fn o(n: i64) -> i64? { None }
-    | --------------------- defined here
+    |    - defined here
 
 error[E0032]: expected `string`, found `i64`
    --> E0032-failed-call-result.sisu:210:22
@@ -509,10 +509,10 @@ error[E0053]: `g` takes 1 argument, found 2
 213 |     let _s: string = g(1, 2).len()
     |                      ^^^^^^^
     |
-   ::: E0032-failed-call-result.sisu:70:1
+   ::: E0032-failed-call-result.sisu:70:4
     |
  70 | fn g(n: i64) -> [string] { [] }
-    | ------------------------- defined here
+    |    - defined here
 
 error[E0032]: expected `string`, found `i64`
    --> E0032-failed-call-result.sisu:213:22
@@ -547,10 +547,10 @@ error[E0053]: `Node.zs` takes 1 argument, found 2
 219 |     let _n: i64 = c.zs(1, 2)
     |                   ^^^^^^^^^^
     |
-   ::: E0032-failed-call-result.sisu:45:5
+   ::: E0032-failed-call-result.sisu:45:8
     |
  45 |     fn zs(self, n: i64) -> [string] { [] }
-    |     -------------------------------- defined here
+    |        -- defined here
 
 error[E0032]: expected `i64`, found `[string]`
    --> E0032-failed-call-result.sisu:219:19
@@ -566,10 +566,10 @@ error[E0053]: `bq` takes 1 argument, found 2
 222 |     let _s: string = bq<N>(N(d: 1), 2)
     |                      ^^^^^^^^^^^^^^^^^
     |
-   ::: E0032-failed-call-result.sisu:105:1
+   ::: E0032-failed-call-result.sisu:105:4
     |
 105 | fn bq<T: Eq>(t: T) -> [T] { [t] }
-    | -------------------------- defined here
+    |    -- defined here
 
 error[E0053]: `hb` takes 1 argument, found 2
    --> E0032-failed-call-result.sisu:225:22
@@ -577,10 +577,10 @@ error[E0053]: `hb` takes 1 argument, found 2
 225 |     let _s: string = hb(N(d: 1), 1)
     |                      ^^^^^^^^^^^^^^
     |
-   ::: E0032-failed-call-result.sisu:106:1
+   ::: E0032-failed-call-result.sisu:106:4
     |
 106 | fn hb<T: Eq>(t: T) -> [string] { [] }
-    | ------------------------------- defined here
+    |    -- defined here
 
 error[E0053]: `Bx<i64>.mk` takes 1 argument, found 2
    --> E0032-failed-call-result.sisu:228:22
@@ -588,10 +588,10 @@ error[E0053]: `Bx<i64>.mk` takes 1 argument, found 2
 228 |     let _s: string = Bx(v: 1).mk<N>(N(d: 1), 2)
     |                      ^^^^^^^^^^^^^^^^^^^^^^^^^^
     |
-   ::: E0032-failed-call-result.sisu:54:5
+   ::: E0032-failed-call-result.sisu:54:8
     |
  54 |     fn mk<U: Eq>(self, u: U) -> T { self.v }
-    |     ------------------------------ defined here
+    |        -- defined here
 
 error[E0053]: `Keep.keep` takes 1 argument, found 2
    --> E0032-failed-call-result.sisu:231:22
@@ -599,10 +599,10 @@ error[E0053]: `Keep.keep` takes 1 argument, found 2
 231 |     let _s: string = t.keep<N>(N(d: 1), 1)
     |                      ^^^^^^^^^^^^^^^^^^^^^
     |
-   ::: E0032-failed-call-result.sisu:103:5
+   ::: E0032-failed-call-result.sisu:103:8
     |
 103 |     fn keep<U: Eq>(self, x: U) -> [U]
-    |     --------------------------------- defined here
+    |        ---- defined here
 
 error[E0053]: `ge` takes 1 argument, found 0
    --> E0032-failed-call-result.sisu:234:22
@@ -610,10 +610,10 @@ error[E0053]: `ge` takes 1 argument, found 0
 234 |     let _s: string = ge<N>()
     |                      ^^^^^^^
     |
-   ::: E0032-failed-call-result.sisu:107:1
+   ::: E0032-failed-call-result.sisu:107:4
     |
 107 | fn ge<T: Eq>(n: T) -> T { n }
-    | ------------------------ defined here; missing `n: T`
+    |    -- defined here; missing `n: T`
 
 error[E0053]: `Bx<i64>.mk` takes 1 argument, found 2
    --> E0032-failed-call-result.sisu:237:22
@@ -621,10 +621,10 @@ error[E0053]: `Bx<i64>.mk` takes 1 argument, found 2
 237 |     let _s: string = Bx(v: 1).mk(1, 2)
     |                      ^^^^^^^^^^^^^^^^^
     |
-   ::: E0032-failed-call-result.sisu:54:5
+   ::: E0032-failed-call-result.sisu:54:8
     |
  54 |     fn mk<U: Eq>(self, u: U) -> T { self.v }
-    |     ------------------------------ defined here
+    |        -- defined here
 
 error[E0053]: `ge` takes 1 argument, found 2
    --> E0032-failed-call-result.sisu:240:22
@@ -632,10 +632,10 @@ error[E0053]: `ge` takes 1 argument, found 2
 240 |     let _s: string = ge<i64>(1, 2)
     |                      ^^^^^^^^^^^^^
     |
-   ::: E0032-failed-call-result.sisu:107:1
+   ::: E0032-failed-call-result.sisu:107:4
     |
 107 | fn ge<T: Eq>(n: T) -> T { n }
-    | ------------------------ defined here
+    |    -- defined here
 
 error[E0032]: expected `string`, found `i64`
    --> E0032-failed-call-result.sisu:240:22
@@ -651,10 +651,10 @@ error[E0053]: `h` takes 1 argument, found 2
 243 |     let _s: string = h<i64>(1, 2)
     |                      ^^^^^^^^^^^^
     |
-   ::: E0032-failed-call-result.sisu:108:1
+   ::: E0032-failed-call-result.sisu:108:4
     |
 108 | fn h<T: Eq>(n: T) -> [string] { [] }
-    | ------------------------------ defined here
+    |    - defined here
 
 error[E0032]: expected `string`, found `[string]`
    --> E0032-failed-call-result.sisu:243:22
@@ -670,10 +670,10 @@ error[E0053]: `hb` takes 1 argument, found 2
 246 |     let _s: string = hb(1, 2)
     |                      ^^^^^^^^
     |
-   ::: E0032-failed-call-result.sisu:106:1
+   ::: E0032-failed-call-result.sisu:106:4
     |
 106 | fn hb<T: Eq>(t: T) -> [string] { [] }
-    | ------------------------------- defined here
+    |    -- defined here
 
 error[E0053]: `h2` takes 1 argument, found 2
    --> E0032-failed-call-result.sisu:249:22
@@ -681,10 +681,10 @@ error[E0053]: `h2` takes 1 argument, found 2
 249 |     let _s: string = h2<i64, i64>(1, 2)
     |                      ^^^^^^^^^^^^^^^^^^
     |
-   ::: E0032-failed-call-result.sisu:109:1
+   ::: E0032-failed-call-result.sisu:109:4
     |
 109 | fn h2<T>(t: T) -> [string] { [] }
-    | --------------------------- defined here
+    |    -- defined here
 
 error[E0137]: `h2` takes 1 type argument, but 2 were given
    --> E0032-failed-call-result.sisu:249:24
@@ -698,10 +698,10 @@ error[E0053]: `B<i64>.g` takes 1 argument, found 0
 252 |     let _s: string = B(v: 1).g<Nope>()
     |                      ^^^^^^^^^^^^^^^^^
     |
-   ::: E0032-failed-call-result.sisu:80:5
+   ::: E0032-failed-call-result.sisu:80:8
     |
  80 |     fn g<U>(self, n: U) -> T { self.v }
-    |     ------------------------- defined here; missing `n: U`
+    |        - defined here; missing `n: U`
 
 error[E0030]: cannot find type `Nope`
    --> E0032-failed-call-result.sisu:252:32
@@ -722,10 +722,10 @@ error[E0053]: `B<i64>.g` takes 1 argument, found 0
 255 |     let _s: string = B(v: 1).g<i64, bool>()
     |                      ^^^^^^^^^^^^^^^^^^^^^^
     |
-   ::: E0032-failed-call-result.sisu:80:5
+   ::: E0032-failed-call-result.sisu:80:8
     |
  80 |     fn g<U>(self, n: U) -> T { self.v }
-    |     ------------------------- defined here; missing `n: U`
+    |        - defined here; missing `n: U`
 
 error[E0137]: `g` takes 1 type argument, but 2 were given
    --> E0032-failed-call-result.sisu:255:31
@@ -739,10 +739,10 @@ error[E0053]: `B<i64>.g` takes 1 argument, found 0
 258 |     let _s: string = B(v: 1).g<never>()
     |                      ^^^^^^^^^^^^^^^^^^
     |
-   ::: E0032-failed-call-result.sisu:80:5
+   ::: E0032-failed-call-result.sisu:80:8
     |
  80 |     fn g<U>(self, n: U) -> T { self.v }
-    |     ------------------------- defined here; missing `n: U`
+    |        - defined here; missing `n: U`
 
 error[E0138]: `never` cannot be a type argument
    --> E0032-failed-call-result.sisu:258:32
@@ -756,10 +756,10 @@ error[E0053]: `h2` takes 1 argument, found 2
 261 |     let _s: string = h2<Nope>(1, 2)
     |                      ^^^^^^^^^^^^^^
     |
-   ::: E0032-failed-call-result.sisu:109:1
+   ::: E0032-failed-call-result.sisu:109:4
     |
 109 | fn h2<T>(t: T) -> [string] { [] }
-    | --------------------------- defined here
+    |    -- defined here
 
 error[E0030]: cannot find type `Nope`
    --> E0032-failed-call-result.sisu:261:25
@@ -780,10 +780,10 @@ error[E0053]: `gen` takes 1 argument, found 2
 264 |     let _s: string = gen<i64, i64>(1, 2)
     |                      ^^^^^^^^^^^^^^^^^^^
     |
-   ::: E0032-failed-call-result.sisu:73:1
+   ::: E0032-failed-call-result.sisu:73:4
     |
  73 | fn gen<T>(t: T) -> [T] { [t] }
-    | ----------------------- defined here
+    |    --- defined here
 
 error[E0137]: `gen` takes 1 type argument, but 2 were given
    --> E0032-failed-call-result.sisu:264:25
@@ -797,10 +797,10 @@ error[E0053]: `k` takes 0 arguments, found 1
 267 |     let _s: string = k<i64>(1)
     |                      ^^^^^^^^^
     |
-   ::: E0032-failed-call-result.sisu:110:1
+   ::: E0032-failed-call-result.sisu:110:4
     |
 110 | fn k() -> [string] { [] }
-    | ------------------- defined here
+    |    - defined here
 
 error[E0032]: expected `string`, found `[string]`
    --> E0032-failed-call-result.sisu:267:22

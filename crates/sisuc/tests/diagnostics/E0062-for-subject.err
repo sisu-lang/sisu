@@ -106,10 +106,10 @@ error[E0053]: `bump` takes 1 argument, found 2
 55 |     bump(mut c.v, 1)
    |     ^^^^^^^^^^^^^^^^
    |
-  ::: E0062-for-subject.sisu:15:1
+  ::: E0062-for-subject.sisu:15:4
    |
 15 | fn bump(mut x: i64) {
-   | -------------------- defined here
+   |    ---- defined here
 
 error[E0062]: `c` may be `None`
   --> E0062-for-subject.sisu:55:14
@@ -125,10 +125,10 @@ error[E0053]: `bump` takes 1 argument, found 2
 63 |     bump(c.v, 1)
    |     ^^^^^^^^^^^^
    |
-  ::: E0062-for-subject.sisu:15:1
+  ::: E0062-for-subject.sisu:15:4
    |
 15 | fn bump(mut x: i64) {
-   | -------------------- defined here
+   |    ---- defined here
 
 error[E0062]: `c` may be `None`
   --> E0062-for-subject.sisu:63:10

@@ -2373,15 +2373,23 @@ fn listed(names: &[String], last: &str) -> String {
 
 /// The most entries of a cycle that a diagnostic shows. A cycle of one more entry shows all, as
 /// "and 1 more" is no shorter than the entry.
-pub(crate) const CYCLE_SHOWN: usize = 5;
+const CYCLE_SHOWN: usize = 5;
+
+/// How many of `total` entries to show and how many to leave out: all of them when `total <=
+/// CYCLE_SHOWN + 1`, else `CYCLE_SHOWN` and the rest.
+pub(crate) fn cap_shown(total: usize) -> (usize, usize) {
+    if total <= CYCLE_SHOWN + 1 {
+        (total, 0)
+    } else {
+        (CYCLE_SHOWN, total - CYCLE_SHOWN)
+    }
+}
 
 /// The first `CYCLE_SHOWN` of the entries of a cycle and the number left out, when the cycle is
 /// longer than `CYCLE_SHOWN + 1`; else all of them and none.
 fn cycle_shown<T>(entries: &[T]) -> (&[T], usize) {
-    if entries.len() <= CYCLE_SHOWN + 1 {
-        return (entries, 0);
-    }
-    (&entries[..CYCLE_SHOWN], entries.len() - CYCLE_SHOWN)
+    let (take, more) = cap_shown(entries.len());
+    (&entries[..take], more)
 }
 
 /// Formats `shown` in backticks, with `"and {more} more"` when `more > 0`.

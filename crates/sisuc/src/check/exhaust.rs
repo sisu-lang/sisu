@@ -33,7 +33,7 @@ use std::rc::Rc;
 
 use rustc_hash::{FxHashMap, FxHashSet};
 
-use crate::diagnostic::CYCLE_SHOWN;
+use crate::diagnostic::cap_shown;
 use crate::number::IntType;
 use crate::source::Span;
 use crate::tir::{self, Type, TypeArgs, TypeKind};
@@ -1250,10 +1250,6 @@ impl Solver<'_> {
     /// Collects up to `CYCLE_SHOWN + 1` missing top-level variants at the root frame, in
     /// declaration order, without scanning the whole enum. Work stays `O(frame.children.len() +
     /// CYCLE_SHOWN)`, so `m` matches against an `n`-variant enum stay linear in source size.
-    #[expect(
-        clippy::too_many_lines,
-        reason = "collects, caps, merges, and formats missing root enum variants in one linear pass"
-    )]
     fn record_root_enum_missing(&mut self, enum_id: usize, frame: &Frame) {
         let variants = &self.enums[enum_id].variants;
         let mut mentioned =
@@ -1284,11 +1280,7 @@ impl Solver<'_> {
             0
         };
         let total = bucket_missing.len() + unmentioned_count;
-        let (take, more) = if total <= CYCLE_SHOWN + 1 {
-            (total, 0)
-        } else {
-            (CYCLE_SHOWN, total - CYCLE_SHOWN)
-        };
+        let (take, more) = cap_shown(total);
         // Keep only the lowest `take` bucket-missing variants (at most 6) in declaration order.
         let mut top_buckets: Vec<(usize, StackId)> = Vec::with_capacity(take + 1);
         for item in bucket_missing {
@@ -1708,6 +1700,14 @@ mod tests {
         assert_eq!(missing.patterns, ["Red", "Green", "Blue", "Yellow"]);
         assert_eq!(missing.more, 0);
         assert!(missing.guarded);
+
+        // Six missing variants show all six (`more == 0`), killing `<` vs `<=` mutants.
+        let seven_src = "enum Seven { V0; V1; V2; V3; V4; V5; V6 }\nfn t(e: Seven) -> i64 {\n    match e {\n        V0 => 1\n        _ => 0\n    }\n}\nfn main() {}";
+        let missing = report(seven_src)
+            .missing
+            .expect("seven-variant match misses 6");
+        assert_eq!(missing.patterns, ["V1", "V2", "V3", "V4", "V5", "V6"]);
+        assert_eq!(missing.more, 0);
 
         // Seven missing variants cap at `CYCLE_SHOWN` (5) plus `more = 2`.
         let many_src = "enum Eight { V0; V1; V2; V3; V4; V5; V6; V7 }\nfn t(e: Eight) -> i64 {\n    match e {\n        V0 => 1\n        _ => 0\n    }\n}\nfn main() {}";

@@ -4004,7 +4004,7 @@ fn argument_count_should_attach_callee_signature_and_prelude_note() {
         user_few,
         Code::ArgumentCount,
         (6, 11, "greet(\"Ada\")"),
-        &[(1, 1)],
+        &[(1, 4)],
     );
     assert_eq!(d.notes().len(), 0);
 
@@ -4014,12 +4014,12 @@ fn argument_count_should_attach_callee_signature_and_prelude_note() {
         user_many,
         Code::ArgumentCount,
         (3, 11, "greet(\"Ada\", 2)"),
-        &[(1, 1)],
+        &[(1, 4)],
     );
     assert_eq!(d.notes().len(), 0);
 
     let iface = "interface Adder {\n    fn add(self, a: i64, b: i64) -> i64\n}\nfn f<T: Adder>(t: T) -> i64 {\n    t.add(1)\n}\nfn main() {}\n";
-    diagnostic(iface, Code::ArgumentCount, (5, 5, "t.add(1)"), &[(2, 5)]);
+    diagnostic(iface, Code::ArgumentCount, (5, 5, "t.add(1)"), &[(2, 8)]);
 
     let move_and_broken = "struct S: NoCopy { v: i64 }\nfn take(move s: S) { print(s.v) }\nfn bad(x: Nope) {}\nfn main() {\n    take()\n    bad()\n}\n";
     let ds = diags(move_and_broken);
