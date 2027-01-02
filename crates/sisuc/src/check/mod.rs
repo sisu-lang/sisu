@@ -996,7 +996,7 @@ struct Checker<'src> {
     /// Whether any type parameter in the program writes a `NoCopy` bound.
     has_no_copy_bounds: bool,
     diagnostics: Diagnostics,
-    /// The non-empty spans of the parser's errors, sorted by start.
+    /// The spans of the parser's errors, sorted by start.
     parse_errors: Vec<Span>,
     /// The body being checked.
     body: Body,
@@ -1529,10 +1529,10 @@ pub(super) struct SpanMemos {
     /// is at `mk2()`. In `g(py(true, none()))` at `Two<i64?, i64>`, with `py<X, Y>(y: Y, x: X) ->
     /// Two<X, Y>`, it is at `true` (see `Checker::blamed_part`).
     lone_args: FxHashMap<Span, LoneArgs>,
-    /// What `expr_is_closure_member` answered for each expression, by its span.
-    closure_members: FxHashMap<Span, bool>,
-    /// Candidate function type peeked from each held-back join expression, by its span.
-    closure_join_fns: FxHashMap<Span, Option<Type>>,
+    /// What `contextual_need` answered for each expression, by its span.
+    contextual_needs: FxHashMap<Span, Option<closure::ContextualNeed>>,
+    /// Sibling guide types peeked from each held-back join expression, by its span.
+    sibling_guides: FxHashMap<Span, closure::SiblingGuides>,
 }
 
 /// State that lives for one function, method or constant body.
@@ -1717,6 +1717,11 @@ pub(crate) fn check_with_mode<'src>(
 ) -> (Option<tir::Program>, Vec<Diagnostic>) {
     let mut checker = Checker::new(program, source, &prelude.text);
     checker.parse_errors = error_spans(parsed);
+    debug_assert_eq!(
+        checker.parse_errors.is_empty(),
+        !parsed.iter().any(|d| d.severity() == Severity::Error),
+        "every parser error should be recorded in `parse_errors`"
+    );
     let option =
         |item: &&ast::Item| matches!(item, ast::Item::Enum(e) if e.name.name == Symbol::OPTION);
     let items: Vec<&ast::Item> = (program.items.iter())
@@ -1878,14 +1883,18 @@ fn order(diagnostic: &Diagnostic) -> (usize, bool) {
     )
 }
 
-/// The non-empty spans of the errors in `diagnostics`, in order. `NoMain`'s empty span at offset
-/// 0 is then not inside the function that starts the file.
+/// The spans of the errors in `diagnostics`, sorted by start. Omits `NoMain`'s synthetic empty
+/// span at offset 0 so it is not inside a function that starts the file.
 fn error_spans(diagnostics: &[Diagnostic]) -> Vec<Span> {
-    let errors = diagnostics
+    let mut spans: Vec<Span> = diagnostics
         .iter()
-        .filter(|d| d.severity() == Severity::Error);
-    let spans = errors.map(Diagnostic::span);
-    spans.filter(|span| span.start() < span.end()).collect()
+        .filter(|d| d.severity() == Severity::Error && d.code() != Code::NoMain)
+        .map(Diagnostic::span)
+        .collect();
+    if !spans.is_sorted_by_key(|span| span.start()) {
+        spans.sort_by_key(|span| span.start());
+    }
+    spans
 }
 
 /// Whether a span of `spans`, which is sorted by start, starts inside `span`.
@@ -4434,9 +4443,7 @@ impl Checker<'_> {
                 .zip(source.filter(|e| {
                     !matches!(
                         e.kind,
-                        ast::ExprKind::If { .. }
-                            | ast::ExprKind::IfLet { .. }
-                            | ast::ExprKind::Match { .. }
+                        ast::ExprKind::If { .. } | ast::ExprKind::Match { .. }
                     )
                 }))
                 .and_then(|(to, e)| {
@@ -4528,9 +4535,6 @@ fn without_else(e: &ast::Expr) -> bool {
     matches!(
         e.kind,
         ast::ExprKind::If {
-            else_block: None,
-            ..
-        } | ast::ExprKind::IfLet {
             else_block: None,
             ..
         }

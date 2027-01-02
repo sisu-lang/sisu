@@ -1,0 +1,7 @@
+// GIVEN an `is` expression with an irrefutable wildcard pattern
+// WHEN the compiler checks the program
+// THEN it reports E0131 on the wildcard pattern
+fn main() {
+    let x = 1
+    let _ = x is _
+}

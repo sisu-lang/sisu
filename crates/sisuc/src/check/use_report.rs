@@ -247,6 +247,7 @@ impl Checker<'_> {
             | ExprKind::If { .. }
             | ExprKind::IfSome { .. }
             | ExprKind::Match { .. }
+            | ExprKind::Is { .. }
             | ExprKind::Loop { .. }
             | ExprKind::Break { .. }
             | ExprKind::Continue { .. }
@@ -698,6 +699,7 @@ impl Checker<'_> {
             | ExprKind::If { .. }
             | ExprKind::IfSome { .. }
             | ExprKind::Match { .. }
+            | ExprKind::Is { .. }
             | ExprKind::Loop { .. }
             | ExprKind::Break { .. }
             | ExprKind::Continue { .. }

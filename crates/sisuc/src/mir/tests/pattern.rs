@@ -639,10 +639,10 @@ fn borrowed_if_let_exits_should_end_its_temporary() {
     }
 }
 
-/// A borrowed `if let` whose arms both return has no join: each `return` ends the optional
-/// once, and nothing else ends it.
+/// A borrowed `if let` whose arms both return has no join: the `then` return ends the optional
+/// once, and the `none` edge ends it once before `else` runs.
 #[test]
-fn borrowed_if_let_with_no_join_ends_the_optional_at_each_return() {
+fn borrowed_if_let_with_no_join_should_end_optional_twice() {
     let src = "fn size(q: string?) -> i64 {\n    if let s = q {\n        return s.len()\n    } else {\n        return 0\n    }\n}";
     has(&built(src), "size", &["fn size(q#0: borrow string?)"]);
     let f = built_function(src, "size");
@@ -660,9 +660,6 @@ fn borrowed_if_let_with_no_join_ends_the_optional_at_each_return() {
         .expect("`q` should be borrowed into a temporary");
     let returns = blocks_where(&f, |term| matches!(term, Terminator::Return(_)));
     assert_eq!(returns.len(), 2, "{f:?}");
-    for &block in &returns {
-        assert_eq!(ends(&f, block, optional), 1, "bb{}: {f:?}", block.0);
-    }
     let all = (0..f.blocks.len())
         .map(|b| ends(&f, BlockId(b), optional))
         .sum::<usize>();
@@ -1253,4 +1250,74 @@ fn main() {
         printed.contains("fn recursive_or_and_borrowed_places"),
         "{printed}"
     );
+}
+
+#[test]
+fn is_alternatives_in_if_should_lower_without_tried_loop_or_bool_temp() {
+    // GIVEN an `if` testing an `|` pattern and an `if` testing a counted temporary
+    let src = "enum Tok { Plus; Minus; Num(i64) }\n\
+        fn make() -> string? { Some(\"ok\") }\n\
+        fn check(t: Tok) -> i64 {\n\
+            let a = if t is Plus | Minus | Num(1..=10) { 1 } else { 0 }\n\
+            let b = if make() is Some(_) { 2 } else { 0 }\n\
+            a + b\n\
+        }\n";
+    // WHEN the program lowers to mir
+    let program = lowered_program(src);
+    let f = func(&program, "check");
+    // THEN there is no `tried` backtracking local and no temporary assigned `Const::Bool(true)`
+    assert!(
+        all_named(f, "tried").is_empty(),
+        "should emit no `tried` local"
+    );
+    let bool_true_assign = f.blocks.iter().flat_map(|b| &b.stmts).any(|stmt| {
+        matches!(
+            stmt,
+            Statement::Assign {
+                value: Rvalue::Use(Operand::Const(Const::Bool(true))),
+                ..
+            }
+        )
+    });
+    assert!(
+        !bool_true_assign,
+        "should branch straight from `is` without materializing a `bool` temp"
+    );
+}
+
+#[test]
+fn lower_let_chain_in_verify_mode_should_emit_clause_cover_points() {
+    let src = "\
+enum E { A(i64); B }
+fn check(e: E, o: i64?, c: bool) -> i64 {
+    if o is Some(_) && let A(x) = e && c {
+        x
+    } else {
+        0
+    }
+}
+@test
+fn t() {
+    assert(check(E.A(2), Some(1), true) == 2)
+    assert(check(E.B, None, false) == 0)
+}
+";
+    let prelude = crate::front_end::prelude_program(crate::front_end::PRELUDE_SOURCE);
+    let parsed = crate::parser::parse_ok(src);
+    let (checked, diags) =
+        crate::check::check_with_mode(&parsed, &prelude, src, &[], tir::CompileMode::Verify, false);
+    assert!(diags.is_empty(), "{diags:?}");
+    let mut checked = checked.expect("source should check");
+    let _map = crate::coverage::number_program(&mut checked);
+    let mono = crate::mono::instantiate_with_mode(checked, tir::CompileMode::Verify)
+        .expect("source should monomorphize");
+    let mir = build_for_mode(&mono, tir::CompileMode::Verify);
+    let f = func(&mir, "check");
+    let covers = f
+        .blocks
+        .iter()
+        .flat_map(|b| &b.stmts)
+        .filter(|s| matches!(s, Statement::Cover(_)))
+        .count();
+    assert_eq!(covers, 7, "expected exact clause cover statements in {f:?}");
 }

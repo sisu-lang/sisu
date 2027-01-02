@@ -1,0 +1,8 @@
+error[E0131]: `is` always matches here
+ --> E0131-is.sisu:6:18
+  |
+6 |     let _ = x is _
+  |                  ^
+
+sisu: 1 error
+sisu: for more on a code, run `sisu explain <code>`: E0131

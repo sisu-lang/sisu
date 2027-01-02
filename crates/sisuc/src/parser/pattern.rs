@@ -118,6 +118,10 @@ impl Parser<'_> {
     /// One alternative of a pattern: `_`, `None`, a name, `Num(p, ...)`, `Expr.Num(p, ...)`,
     /// `Expr.Idle`, `Option.None`, a literal, or a range of two literals. A range with one bound
     /// is an error. The caller has counted its level.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "all pattern-alternative forms stay in one match"
+    )]
     fn single(&mut self) -> Result<Pattern, Diagnostic> {
         let base = self.depth;
         let mut reach = base;
@@ -215,6 +219,31 @@ impl Parser<'_> {
             }
             TokenKind::StrHead(_) => return Err(self.interpolated_pattern()),
             TokenKind::DotDot | TokenKind::DotDotEq => return Err(self.range_without_start()),
+            TokenKind::Dot
+                if matches!(
+                    self.tokens.get(self.pos + 1).map(|t| &t.kind),
+                    Some(TokenKind::Ident(_) | TokenKind::NoneKw)
+                ) =>
+            {
+                let dot = self.bump().span;
+                let next_start = self.peek().span.start();
+                let fuses = dot.start() > self.source.start()
+                    && self
+                        .source
+                        .slice(self.source.start()..dot.start())
+                        .as_bytes()
+                        .last()
+                        .is_some_and(|&b| b.is_ascii_alphanumeric() || b == b'_');
+                let comment_in_gap = self.removal_end(dot.start(), next_start) != next_start;
+                return Err(DiagnosticKind::PatternForm {
+                    form: ForeignPattern::LeadingDot {
+                        remove: dot,
+                        safe: !fuses && !comment_in_gap,
+                    },
+                    at: dot,
+                }
+                .into());
+            }
             _ => return Err(self.expected("a pattern")),
         };
         // A name or a literal can start a range; no other pattern is a bound.
@@ -238,6 +267,9 @@ impl Parser<'_> {
         base: Height,
         reach: &mut Height,
     ) -> Result<Option<Diagnostic>, Diagnostic> {
+        if self.header && self.pattern_site == PatternSite::Is {
+            return Ok(None);
+        }
         let open = self.pos;
         let mut depth = 0;
         let close = self.tokens[open..]
@@ -304,8 +336,10 @@ impl Parser<'_> {
         };
         match self.pattern_site {
             PatternSite::Sub => {
-                matches!(next, TokenKind::Comma | TokenKind::RBrace | TokenKind::Pipe)
-                    || (!line_break && next == &TokenKind::RParen)
+                matches!(
+                    next,
+                    TokenKind::Comma | TokenKind::RBracket | TokenKind::RBrace | TokenKind::Pipe
+                ) || (!line_break && next == &TokenKind::RParen)
             }
             PatternSite::Arm => {
                 matches!(next, TokenKind::FatArrow | TokenKind::Pipe)
@@ -313,6 +347,29 @@ impl Parser<'_> {
             }
             PatternSite::Let => {
                 !line_break && matches!(next, TokenKind::Eq | TokenKind::Colon | TokenKind::Pipe)
+            }
+            PatternSite::Is => {
+                matches!(
+                    kind,
+                    TokenKind::AndAnd
+                        | TokenKind::OrOr
+                        | TokenKind::EqEq
+                        | TokenKind::NotEq
+                        | TokenKind::Lt
+                        | TokenKind::Le
+                        | TokenKind::Gt
+                        | TokenKind::Ge
+                        | TokenKind::Is
+                        | TokenKind::FatArrow
+                        | TokenKind::If
+                        | TokenKind::Comma
+                        | TokenKind::RParen
+                        | TokenKind::RBracket
+                        | TokenKind::RBrace
+                        | TokenKind::Semicolon
+                        | TokenKind::Newline
+                        | TokenKind::Eof
+                ) || (self.header && kind == &TokenKind::LBrace)
             }
         }
     }

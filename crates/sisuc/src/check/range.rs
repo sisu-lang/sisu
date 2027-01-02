@@ -292,7 +292,10 @@ impl Checker<'_> {
             let exc_branch = slice(field(0, Type::I64), field(1, Type::I64), false);
             let kind_branch = tir::Expr::new(
                 tir::ExprKind::If {
-                    cond: Box::new(field(2, Type::BOOL)),
+                    clauses: vec![tir::CondClause::Cond {
+                        expr: field(2, Type::BOOL),
+                        cover: None,
+                    }],
                     then_block: tir::Block {
                         stmts: Vec::new(),
                         value: Some(Box::new(inc_branch)),
@@ -310,7 +313,10 @@ impl Checker<'_> {
             );
             let branch = tir::Expr::new(
                 tir::ExprKind::If {
-                    cond: Box::new(field(3, Type::BOOL)),
+                    clauses: vec![tir::CondClause::Cond {
+                        expr: field(3, Type::BOOL),
+                        cover: None,
+                    }],
                     then_block: tir::Block {
                         stmts: Vec::new(),
                         value: Some(Box::new(done_branch)),

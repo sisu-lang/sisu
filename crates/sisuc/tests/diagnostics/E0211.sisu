@@ -1,0 +1,13 @@
+// GIVEN an `if` condition mixing unparenthesized `||` with a `let` clause
+// WHEN the compiler checks the program
+// THEN it reports E0211 on `||` with no autofix
+fn check(a: bool, b: bool, o: i64?) -> i64 {
+    if a || b && let x = o {
+        return x
+    }
+    0
+}
+
+fn main() {
+    print(check(false, true, Some(1)))
+}

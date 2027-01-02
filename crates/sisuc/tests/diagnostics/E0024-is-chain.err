@@ -1,0 +1,10 @@
+error[E0024]: `is` does not chain with comparisons or equality
+ --> E0024-is-chain.sisu:7:18
+  |
+7 |     print(a == b is true)
+  |                  ^^
+  |
+  = help: add parentheses
+
+sisu: 1 error
+sisu: for more on a code, run `sisu explain <code>`: E0024

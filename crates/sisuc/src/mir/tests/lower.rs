@@ -1883,10 +1883,11 @@ fn else_if_chain_should_share_one_join_block_with_no_empty_goto_blocks() {
     }
 }
 
-/// A non-empty `else` block and an `else if let` stay unflattened. The outer `else` block's local
-/// stays live across the inner `if` and releases after it, and `else if let` keeps its `End` guard.
+/// A non-empty `else` block stays unflattened so its local stays live across the inner `if` and
+/// releases after it. An `else if let` flattens iteratively into one shared join block while
+/// keeping its `End` guard.
 #[test]
-fn non_empty_else_and_else_if_let_should_stay_unflattened() {
+fn non_empty_else_should_stay_unflattened_and_else_if_let_should_share_join() {
     let printed = built(
         "fn f(c1: bool, c2: bool) -> i64 {\n    if c1 { 1 } else {\n        let s = \"a\" + \"b\"\n        if c2 { s.len() } else { 3 }\n    }\n}\n\
          fn g(c: bool, o: string?) -> i64 {\n    if c { 1 } else if let s = o { s.len() } else { 0 }\n}\n\
@@ -1894,6 +1895,12 @@ fn non_empty_else_and_else_if_let_should_stay_unflattened() {
     );
     has(&printed, "f", &["branch c1#0", "branch c2#1", "release s#"]);
     has(&printed, "g", &["branch c#0", "if_present ", "end _"]);
+    let g_fn = function(&printed, "g");
+    assert_eq!(
+        g_fn.matches("return ").count(),
+        1,
+        "expected one shared return/join block in g:\n{g_fn}"
+    );
 }
 
 #[test]

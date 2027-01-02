@@ -398,11 +398,6 @@ impl Checker<'_> {
                     then_block,
                     else_block: Some(else_block),
                     ..
-                }
-                | ast::ExprKind::IfLet {
-                    then_block,
-                    else_block: Some(else_block),
-                    ..
                 },
                 _,
             ) => self.all_ctor_branches(
@@ -1005,14 +1000,17 @@ pub(super) fn build_entry(
 
     let cap_check = expr(
         tir::ExprKind::If {
-            cond: Box::new(expr(
-                tir::ExprKind::Equal {
-                    negated: false,
-                    lhs: Box::new(expr(tir::ExprKind::Local(count_local), Type::I64)),
-                    rhs: Box::new(expr(tir::ExprKind::Int(MAX_CAUSES), Type::I64)),
-                },
-                Type::BOOL,
-            )),
+            clauses: vec![tir::CondClause::Cond {
+                expr: expr(
+                    tir::ExprKind::Equal {
+                        negated: false,
+                        lhs: Box::new(expr(tir::ExprKind::Local(count_local), Type::I64)),
+                        rhs: Box::new(expr(tir::ExprKind::Int(MAX_CAUSES), Type::I64)),
+                    },
+                    Type::BOOL,
+                ),
+                cover: None,
+            }],
             then_block: tir::Block {
                 stmts: vec![
                     tir::Stmt::Assign {

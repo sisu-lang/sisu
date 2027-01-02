@@ -91,7 +91,7 @@ emit_tokens_cases! {
 
 /// GIVEN a source with `class`, `None`, `is`, `self`, `.`, `?`, `?.`, `??` and `_`
 /// WHEN it is built with `--emit tokens`
-/// THEN the first nine token names are `Reserved`, `NoneKw`, `Ident`, `SelfKw`, `Dot`,
+/// THEN the first nine token names are `Reserved`, `NoneKw`, `Is`, `SelfKw`, `Dot`,
 /// `Question`, `QuestionDot`, `QuestionQuestion` and `Underscore`
 #[test]
 fn emit_tokens_should_name_the_class_none_and_optional_chaining_tokens() {
@@ -117,7 +117,7 @@ fn emit_tokens_should_name_the_class_none_and_optional_chaining_tokens() {
         [
             "Reserved",
             "NoneKw",
-            "Ident",
+            "Is",
             "SelfKw",
             "Dot",
             "Question",

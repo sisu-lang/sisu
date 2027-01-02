@@ -7440,7 +7440,7 @@ const INNER_GENERIC_SETTLE_ROWS: &[(&str, &str, &str)] = &[
     (
         "id over Some if-let wraps branches in array join",
         "let _r: i64? = [id(Some(if let Some(_) = os { s.val() } else { 1 })), Some(Some(2))][0] ?? None",
-        "(wrap (call id<i64?> (wrap (match ",
+        "(wrap (call id<i64?> (wrap (if (&& (let ",
     ),
     (
         "id over Some array with loop break wraps elements in array join",

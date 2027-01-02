@@ -201,6 +201,7 @@ enum Rule {
     /// `((o)?.m(...))` of an optional class object.
     SafeMethod,
     Match,
+    Is,
 }
 
 /// The `f64` methods with an exact result and no argument.
@@ -401,6 +402,14 @@ impl Gen<'_> {
             && self.scope.vars.iter().any(|var| holds(var, ty, max))
         {
             rule = Rule::SafeElement;
+        }
+        // Choose `is` from `mut_pick` so existing `Ty::Bool` seeds keep their primary byte stream.
+        if *ty == Ty::Bool
+            && !self.ctx.one_line
+            && self.nesting < MAX_NESTING
+            && self.mut_pick(16) == 0
+        {
+            rule = Rule::Is;
         }
         let start = self.w.mark();
         if debugged {
@@ -761,6 +770,7 @@ impl Gen<'_> {
             Rule::SafeField => self.field(ty, max, true),
             Rule::SafeMethod => self.safe_method(ty, max),
             Rule::Match => self.match_expr(ty, max, synth),
+            Rule::Is => self.is_expr(),
         }
     }
 
@@ -941,8 +951,11 @@ impl Gen<'_> {
         };
         // `Ok(..)` and `Err(..)` take their `Result` from the type that the `let` writes.
         let is_result = matches!(ty, Ty::Enum { applied: Some(a), .. } if a.generic == RESULT);
-        if is_result && std::mem::take(&mut self.ctx.bare) && self.pick(2) == 0 {
+        let bare = std::mem::take(&mut self.ctx.bare);
+        if is_result && bare && self.pick(2) == 0 {
             self.w.text(&name);
+        } else if !is_result && bare && self.mut_pick(8) == 0 {
+            self.w.text(&format!(".{name}"));
         } else {
             self.w.text(&format!("{enum_name}.{name}"));
         }
@@ -2944,7 +2957,7 @@ impl Gen<'_> {
         let open_arm = open.as_ref().map(|_| self.pick(2));
         self.w.text("(if ");
         let cond_start = self.w.at();
-        let (cond, mut binding) = self.condition();
+        let (cond, mut binding, has_let) = self.condition();
         let cond_text = cond_start..self.w.at();
         let mut parts = vec![cond];
         let mut arms = Vec::new();
@@ -3010,7 +3023,7 @@ impl Gen<'_> {
         // With no expected type, the first branch types the `if`, so a `[]`, `None` or `7`
         // there would not be the `ty` it should.
         if open_arm.is_some() || !(synth && ty.inferred()) {
-            self.swap(cond_text, &arms);
+            self.swap(cond_text, &arms, has_let);
         }
         Info::of(&parts, size, true)
     }
@@ -3040,9 +3053,9 @@ impl Gen<'_> {
     /// Now and then swaps the arms of an `if` with the condition `cond` and the arms `arms`, if
     /// it has two, and negates the condition, in the rewritten copy (decision 2). A `let`
     /// condition has no negation.
-    pub(crate) fn swap(&mut self, cond: Range<usize>, arms: &[Range<usize>]) {
+    pub(crate) fn swap(&mut self, cond: Range<usize>, arms: &[Range<usize>], has_let: bool) {
         let [a, b] = arms else { return };
-        let plain = !self.w.out.rewritten[cond.clone()].starts_with("let ");
+        let plain = !has_let && !self.w.out.rewritten[cond.clone()].starts_with("let ");
         if plain
             && allowed(Rewrite::Swap, &Site::default())
             && self.rewrite_pick(8) == 7
@@ -3052,11 +3065,28 @@ impl Gen<'_> {
         }
     }
 
-    /// The head of an `if`: a condition, or `let p = e` of an optional `e` (`let_pattern`), and
-    /// what the first branch binds.
-    pub(crate) fn condition(&mut self) -> (Info, Option<Var>) {
+    /// The head of an `if`: a condition, `let p = e`, or a 2-clause `let`-chain, and what the
+    /// first branch binds, plus whether any clause is a `let`.
+    pub(crate) fn condition(&mut self) -> (Info, Option<Var>, bool) {
         if self.pick(4) != 3 || !self.spend(1) {
-            return (self.expr(&Ty::Bool, 0), None);
+            if self.pick(8) == 4 && self.spend(1) {
+                self.w.text("(");
+                self.expr(&Ty::Bool, 0);
+                self.w.text(") && ");
+                let payload = match self.bare_type() {
+                    Ty::Optional(payload) => *payload,
+                    ty => ty,
+                };
+                let (pattern, name) = self.let_pattern(&payload, true);
+                self.w.text(&format!("let {pattern} = "));
+                self.ctx.synth = true;
+                let value = self
+                    .conditionally(|g| g.expr(&Ty::Optional(Box::new(payload.clone())), MAX_SIZE));
+                let loops = self.cost.depth();
+                let binding = name.map(|name| Var::new(name, payload, false, value.size, 0, loops));
+                return (value, binding, true);
+            }
+            return (self.expr(&Ty::Bool, 0), None, false);
         }
         let payload = match self.bare_type() {
             Ty::Optional(payload) => *payload,
@@ -3068,7 +3098,18 @@ impl Gen<'_> {
         let value = self.expr(&Ty::Optional(Box::new(payload.clone())), MAX_SIZE);
         let loops = self.cost.depth();
         let binding = name.map(|name| Var::new(name, payload, false, value.size, 0, loops));
-        (value, binding)
+        if self.pick(3) == 0 && self.spend(1) {
+            self.w.text(" && (");
+            let pushed = binding.is_some();
+            if let Some(var) = binding {
+                self.scope.vars.push(var);
+            }
+            self.conditionally(|g| g.in_header(|g| g.expr(&Ty::Bool, 0)));
+            let binding = if pushed { self.scope.vars.pop() } else { None };
+            self.w.text(")");
+            return (value, binding, true);
+        }
+        (value, binding, true)
     }
 
     /// `branch`, written below a later branch of an `if` that has no expected type if `untyped`.
@@ -3244,6 +3285,68 @@ impl Gen<'_> {
         self.blocks -= 1;
         self.w.text(")");
         Info::of(&parts, size, true)
+    }
+
+    /// `(scrutinee is pattern)` with a refutable, binding-free pattern, drawn only from `mut_pick`
+    /// so primary seed draws stay aligned.
+    fn is_expr(&mut self) -> Info {
+        let vars: Vec<(String, Ty, bool)> = self
+            .scope
+            .vars
+            .iter()
+            .filter(|v| match &v.ty {
+                Ty::Bool | Ty::Int(_) | Ty::Char | Ty::String | Ty::Optional(_) => true,
+                Ty::Enum { id, .. } => self.scope.enums[*id].variants.len() >= 2,
+                _ => false,
+            })
+            .map(|v| (v.name.clone(), v.ty.clone(), !v.mutable))
+            .collect();
+        let (scrutinee, tested, pure) = if !vars.is_empty() && self.mut_pick(2) == 0 {
+            vars[self.mut_pick(vars.len())].clone()
+        } else {
+            let (s, t) = match self.mut_pick(5) {
+                0 => ("true".to_string(), Ty::Bool),
+                1 => ("0".to_string(), Ty::Int(IntType::I64)),
+                2 => ("'a'".to_string(), Ty::Char),
+                3 => ("\"a\"".to_string(), Ty::String),
+                _ => (
+                    "Some(1)".to_string(),
+                    Ty::Optional(Box::new(Ty::Int(IntType::I64))),
+                ),
+            };
+            (s, t, true)
+        };
+        let pat = match &tested {
+            Ty::Bool => {
+                if self.mut_pick(2) == 0 {
+                    "true".to_string()
+                } else {
+                    "false".to_string()
+                }
+            }
+            Ty::Optional(_) => {
+                if self.mut_pick(2) == 0 {
+                    "None".to_string()
+                } else {
+                    "Some(_)".to_string()
+                }
+            }
+            Ty::String => "\"a\"".to_string(),
+            Ty::Char => "'a'..='z'".to_string(),
+            Ty::Enum { id, .. } => {
+                let idx = self.mut_pick(self.scope.enums[*id].variants.len());
+                let v = &self.scope.enums[*id].variants[idx];
+                if v.fields.is_empty() {
+                    v.name.clone()
+                } else {
+                    let wilds = vec!["_"; v.fields.len()].join(", ");
+                    format!("{}({wilds})", v.name)
+                }
+            }
+            _ => "0".to_string(),
+        };
+        self.w.text(&format!("(({scrutinee}) is {pat})"));
+        Info::of(&[], 0, pure)
     }
 
     fn match_scrutinee(&mut self, tested: &Ty) -> Info {
@@ -4784,5 +4887,112 @@ mod tests {
             }
         }
         assert!(saw_local, "Negate should pick local i64 variable");
+    }
+
+    fn top_level_split<'a>(text: &'a str, needle: &str) -> Option<(&'a str, &'a str)> {
+        let mut depth = 0usize;
+        for (idx, ch) in text.char_indices() {
+            if ch == '(' {
+                depth += 1;
+            } else if ch == ')' {
+                depth = depth.saturating_sub(1);
+            }
+            if depth == 0 && text[idx..].starts_with(needle) {
+                return Some((&text[..idx], &text[idx + needle.len()..]));
+            }
+        }
+        None
+    }
+
+    fn contains_ident(haystack: &str, ident: &str) -> bool {
+        let is_word = |c: char| c.is_ascii_alphanumeric() || c == '_';
+        let mut from = 0;
+        while let Some(rel) = haystack[from..].find(ident) {
+            let (start, end) = (from + rel, from + rel + ident.len());
+            if haystack[..start]
+                .chars()
+                .next_back()
+                .is_none_or(|c| !is_word(c))
+                && haystack[end..].chars().next().is_none_or(|c| !is_word(c))
+            {
+                return true;
+            }
+            from = end;
+        }
+        false
+    }
+
+    #[test]
+    fn let_chain_should_not_hoist_later_clause() {
+        // GIVEN seeds that emit both 2-clause `let`-chain shapes inside a statement
+        let (mut saw_let_then_cond, mut saw_cond_then_let, mut saw_hoisted_in_clause0) =
+            (false, false, false);
+        for n in 0u64..1024 {
+            let mut rng = n.wrapping_mul(0x9e37_79b9_7f4a_7c15).wrapping_add(1);
+            let mut next_byte = || {
+                rng = rng
+                    .wrapping_mul(6_364_136_223_846_793_005)
+                    .wrapping_add(1_442_695_040_888_963_407);
+                (rng >> 33).to_le_bytes()[0]
+            };
+            let bytes = [(); 64].map(|()| next_byte());
+            let rbytes = [(); 64].map(|()| next_byte());
+            let mut g = Gen::new(&bytes);
+            g.ru = Unstructured::new(&rbytes);
+            g.scope
+                .vars
+                .push(Var::new("flag".to_string(), Ty::Bool, false, 0, 0, 0));
+            let mark = g.w.begin();
+            let (_info, binding, has_let) = g.condition();
+            let bound_name = binding.as_ref().map(|v| v.name.clone());
+            g.w.end(mark, false);
+            if !has_let {
+                continue;
+            }
+            let (prog, rew) = (&g.w.out.program, &g.w.out.rewritten);
+            // WHEN splitting hoisted `let r<n>` lines from the condition body
+            let (needle, marker, is_let_first) =
+                if prog.starts_with("let ") && top_level_split(prog, " && (").is_some() {
+                    saw_let_then_cond = true;
+                    (" && (", "\nlet ", true)
+                } else if top_level_split(prog, ") && let ").is_some() {
+                    saw_cond_then_let = true;
+                    (") && let ", "\n(", false)
+                } else {
+                    continue;
+                };
+            let (hoisted, body) = match rew.rfind(marker) {
+                Some(at) => (&rew[..at], &rew[at + 1..]),
+                None => ("", rew.as_str()),
+            };
+            let (clause0, clause2) = top_level_split(body, needle)
+                .expect("rewritten condition should keep both clauses");
+            // THEN no `let r<n>` is hoisted from clause 2 (nor references the chain binding)
+            for line in hoisted.lines() {
+                let Some(rest) = line.strip_prefix("let ") else {
+                    continue;
+                };
+                let name = rest.split(':').next().unwrap_or("").trim();
+                assert!(
+                    !contains_ident(clause2, name),
+                    "rewritten hoisted `{name}` from clause 2 (let_first={is_let_first}) on seed {n}:\nprogram: {prog}\nrewritten: {rew}"
+                );
+                if contains_ident(clause0, name) {
+                    saw_hoisted_in_clause0 = true;
+                }
+            }
+            if let Some(name) = bound_name {
+                assert!(
+                    !contains_ident(hoisted, &name),
+                    "rewritten hoisted chain binding `{name}` on seed {n}:\nprogram: {prog}\nrewritten: {rew}"
+                );
+            }
+        }
+        assert!(saw_let_then_cond, "sweep should hit `let p = e && (c)`");
+        assert!(saw_cond_then_let, "sweep should hit `(c) && let p = e`");
+        assert!(
+            saw_hoisted_in_clause0,
+            "sweep should exercise `Rewrite::Let` in clause 0"
+        );
     }
 }

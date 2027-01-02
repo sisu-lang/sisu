@@ -80,6 +80,7 @@ pub(crate) fn parse(lexed: Lexed<'_>, prelude: bool) -> Parsed {
         checked_end: None,
         recovered: Vec::new(),
         header: false,
+        stop_before_let: false,
         no_closure: false,
         pattern_site: PatternSite::Arm,
         warnings,
@@ -259,6 +260,8 @@ enum PatternSite {
     Let,
     /// A pattern inside `( )` or `{ }` of another pattern.
     Sub,
+    /// The pattern on the right-hand side of an `is` expression.
+    Is,
 }
 
 #[expect(
@@ -299,6 +302,9 @@ struct Parser<'a> {
     /// Whether the parser reads the head of a `for`, `if`, `while` or `match`, outside any
     /// bracket or block in it. There, a `{` after `..` opens the body, not the end of the range.
     header: bool,
+    /// Whether `binary` stops before `&& let` or `|| let` while parsing the first clause of an
+    /// `if` or `while` header.
+    stop_before_let: bool,
     /// Whether a closure cannot start at the next token (at bracket depth 0 in a `match` scrutinee
     /// or guard).
     no_closure: bool,

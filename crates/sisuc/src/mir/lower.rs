@@ -192,12 +192,6 @@ impl From<Option<LocalId>> for Dest {
     }
 }
 
-/// Branch condition kind lowered by `Lowering::branches`.
-pub(super) enum BranchTerm {
-    Bool(Operand),
-    Present(LocalId),
-}
-
 /// A loop being lowered. Holds the `continue` and `break` targets, outer scope and guard heights,
 /// and the destination for `break` values.
 struct Frame {
@@ -2505,15 +2499,13 @@ impl<'a> Lowering<'a> {
         match &e.kind {
             ExprKind::Block(block) => return self.block(block, dest),
             ExprKind::If {
-                cond,
+                clauses,
                 then_block,
                 else_block,
                 cover,
             } => {
-                let cond = self.operand(cond)?;
                 return self.branches(
-                    BranchTerm::Bool(cond),
-                    None,
+                    clauses,
                     then_block,
                     else_block.as_deref(),
                     cover.as_deref(),
@@ -2547,6 +2539,9 @@ impl<'a> Lowering<'a> {
                 ..
             } => {
                 return self.match_expr(scrutinee, *temp, arms, cover.as_deref(), e.ty, dest);
+            }
+            ExprKind::Is { scrutinee, pattern } => {
+                return self.lower_is(scrutinee, pattern, dest);
             }
             ExprKind::Loop { body, .. } => return self.loop_expr(body, e.ty, dest),
             ExprKind::TypeName(_) => unreachable!("mono should fold TypeName"),
@@ -3005,6 +3000,7 @@ impl<'a> Lowering<'a> {
             | ExprKind::If { .. }
             | ExprKind::IfSome { .. }
             | ExprKind::Match { .. }
+            | ExprKind::Is { .. }
             | ExprKind::Loop { .. } => {
                 unreachable!("`into` should lower control-flow expressions directly")
             }
@@ -3469,13 +3465,130 @@ impl<'a> Lowering<'a> {
         (!failed).then_some(out)
     }
 
-    #[expect(
-        clippy::too_many_arguments,
-        reason = "adds optional coverage metadata beside existing branch lowering inputs"
-    )]
     fn branches(
         &mut self,
-        term: BranchTerm,
+        clauses: &[tir::CondClause],
+        then_block: &Block,
+        else_block: Option<&Block>,
+        cover: Option<&tir::BranchCover>,
+        ty: Type,
+        dest: Dest,
+    ) -> Lowered {
+        let dest = self.target_dest(ty, dest);
+        let mut join = None;
+        let mut cur_clauses = clauses;
+        let mut cur_then = then_block;
+        let mut cur_else = else_block;
+        let mut cur_cover = cover;
+        loop {
+            let outer_mark = self.scope.len();
+            let mut frames: Vec<pattern::ClauseCleanup> = Vec::new();
+            let mut guarded_to_clear: Vec<LocalId> = Vec::new();
+            let mut seeds: Vec<(LocalId, Vec<(tir::Inline, usize)>)> = Vec::new();
+            let mut else_entry: Option<BlockId> = None;
+            let mut all_passed = true;
+
+            // Single-clause `if` with no `else` and no cover probe reuses `join` as `else_entry`.
+            let direct_join_else = cur_else.is_none()
+                && !(self.verify && cur_cover.and_then(|c| c.else_id).is_some())
+                && cur_clauses.len() == 1
+                && cur_clauses[0].cover().is_none();
+
+            for clause in cur_clauses {
+                let passed = if direct_join_else {
+                    let mut direct_else = join;
+                    let ok = self.lower_if_clause(
+                        clause,
+                        &mut frames,
+                        &mut guarded_to_clear,
+                        &mut seeds,
+                        &mut direct_else,
+                    );
+                    if let Some(bb) = direct_else {
+                        join = Some(bb);
+                        else_entry = Some(bb);
+                    }
+                    ok
+                } else {
+                    self.lower_if_clause(
+                        clause,
+                        &mut frames,
+                        &mut guarded_to_clear,
+                        &mut seeds,
+                        &mut else_entry,
+                    )
+                };
+                if !passed {
+                    all_passed = false;
+                    break;
+                }
+            }
+
+            if all_passed {
+                self.cover(cur_cover.and_then(|c| c.then_id));
+                self.arm(outer_mark, cur_then, dest, &mut join);
+                for (param, noted) in seeds {
+                    if noted.iter().any(|&(f, count)| {
+                        #[cfg(test)]
+                        SEEDED.set(SEEDED.get() + 1);
+                        self.built_of(f) != count
+                    }) {
+                        self.reuses[param.0] = true;
+                    }
+                }
+            } else {
+                self.scope.truncate(outer_mark);
+            }
+            for b in guarded_to_clear {
+                self.guarded[b.0] = false;
+            }
+
+            let Some(else_bb) = else_entry else {
+                break;
+            };
+            if direct_join_else && cur_else.is_none() {
+                break;
+            }
+            self.current = Some(else_bb);
+            self.cover(cur_cover.and_then(|c| c.else_id));
+            let Some(block) = cur_else else {
+                let shared = *join.get_or_insert_with(|| self.new_block());
+                self.goto(shared);
+                break;
+            };
+            if block.stmts.is_empty()
+                && let Some(expr) = &block.value
+                && let ExprKind::If {
+                    clauses: next_clauses,
+                    then_block: next_then,
+                    else_block: next_else,
+                    cover: next_cover,
+                } = &expr.kind
+            {
+                cur_clauses = next_clauses;
+                cur_then = next_then;
+                cur_else = next_else.as_deref();
+                cur_cover = next_cover.as_deref();
+                continue;
+            }
+            self.arm(self.scope.len(), block, dest, &mut join);
+            break;
+        }
+        self.current = join;
+        join.map(|_| match dest {
+            Dest::Local(local) => Some(local),
+            Dest::Discard | Dest::Temp => None,
+        })
+    }
+
+    /// Lowers a single `IfSome` branch (`??`, `?.`, or `for`) with one shared join.
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "mirrors the existing single-term if_some lowering inputs"
+    )]
+    fn branch_present(
+        &mut self,
+        optional: LocalId,
         bind: Option<(LocalId, LocalId, bool)>,
         then_block: &Block,
         else_block: Option<&Block>,
@@ -3485,15 +3598,11 @@ impl<'a> Lowering<'a> {
     ) -> Lowered {
         let dest = self.target_dest(ty, dest);
         let (then, else_) = (self.new_block(), self.new_block());
-        let terminator = match term {
-            BranchTerm::Bool(cond) => Terminator::Branch { cond, then, else_ },
-            BranchTerm::Present(optional) => Terminator::IfPresent {
-                optional,
-                some: then,
-                none: else_,
-            },
-        };
-        self.terminate(terminator);
+        self.terminate(Terminator::IfPresent {
+            optional,
+            some: then,
+            none: else_,
+        });
         let mut join = if else_block.is_none() {
             if self.verify
                 && let Some(else_id) = cover.and_then(|c| c.else_id)
@@ -3519,51 +3628,10 @@ impl<'a> Lowering<'a> {
         if let Some((bind, _, true)) = bind {
             self.guarded[bind.0] = false;
         }
-        let mut next_else = else_block;
-        let mut current_else = else_;
-        let mut current_cover = cover;
-        while let Some(block) = next_else {
-            self.current = Some(current_else);
-            self.cover(current_cover.and_then(|c| c.else_id));
-            if block.stmts.is_empty()
-                && let Some(expr) = &block.value
-                && let ExprKind::If {
-                    cond,
-                    then_block,
-                    else_block,
-                    cover: inner_cover,
-                } = &expr.kind
-            {
-                let Some(cond) = self.operand(cond) else {
-                    break;
-                };
-                let then = self.new_block();
-                let inner_else_id = if self.verify && else_block.is_none() {
-                    inner_cover.as_deref().and_then(|c| c.else_id)
-                } else {
-                    None
-                };
-                let else_ = match (else_block, inner_else_id) {
-                    (Some(_), _) | (None, Some(_)) => self.new_block(),
-                    (None, None) => *join.get_or_insert_with(|| self.new_block()),
-                };
-                self.terminate(Terminator::Branch { cond, then, else_ });
-                self.current = Some(then);
-                self.cover(inner_cover.as_deref().and_then(|c| c.then_id));
-                self.arm(self.scope.len(), then_block, dest, &mut join);
-                if let Some(id) = inner_else_id {
-                    self.current = Some(else_);
-                    self.push(Statement::Cover(id));
-                    let shared = *join.get_or_insert_with(|| self.new_block());
-                    self.goto(shared);
-                }
-                next_else = else_block.as_deref();
-                current_else = else_;
-                current_cover = inner_cover.as_deref();
-                continue;
-            }
+        if let Some(block) = else_block {
+            self.current = Some(else_);
+            self.cover(cover.and_then(|c| c.else_id));
             self.arm(self.scope.len(), block, dest, &mut join);
-            break;
         }
         self.current = join;
         join.map(|_| match dest {
@@ -4655,7 +4723,7 @@ fn reset_block_let_scopes(locals: &mut [Local], block: &Block, scope: BlockId) {
 fn reset_expr_let_scopes(locals: &mut [Local], expr: &Expr, scope: BlockId) {
     match &expr.kind {
         ExprKind::If {
-            cond,
+            clauses,
             then_block,
             else_block,
             ..
@@ -4664,7 +4732,9 @@ fn reset_expr_let_scopes(locals: &mut [Local], expr: &Expr, scope: BlockId) {
                 else_block.is_none(),
                 "`MutCall.back` `If` should have no `else` branch"
             );
-            reset_expr_let_scopes(locals, cond, scope);
+            for clause in clauses {
+                reset_expr_let_scopes(locals, clause.expr(), scope);
+            }
             reset_block_let_scopes(locals, then_block, scope);
         }
         ExprKind::Binary { lhs, rhs, .. } => {
@@ -4721,6 +4791,7 @@ fn reset_expr_let_scopes(locals: &mut [Local], expr: &Expr, scope: BlockId) {
         | ExprKind::Equal { .. }
         | ExprKind::IfSome { .. }
         | ExprKind::Match { .. }
+        | ExprKind::Is { .. }
         | ExprKind::Loop { .. }
         | ExprKind::Break { .. }
         | ExprKind::Continue { .. }
@@ -4782,6 +4853,7 @@ fn leaves_locals(expr: &Expr) -> bool {
         | ExprKind::If { .. }
         | ExprKind::IfSome { .. }
         | ExprKind::Match { .. }
+        | ExprKind::Is { .. }
         | ExprKind::Loop { .. }
         | ExprKind::Break { .. }
         | ExprKind::Continue { .. }
@@ -5049,12 +5121,20 @@ fn expr_mentions(e: &Expr, found: &mut Mentions) {
             mentions(rhs, found);
         }
         ExprKind::If {
-            cond: scrutinee,
+            clauses,
             then_block,
             else_block,
             ..
+        } => {
+            for clause in clauses {
+                mentions(clause.expr(), found);
+            }
+            block_mentions(then_block, found);
+            if let Some(else_block) = else_block {
+                block_mentions(else_block, found);
+            }
         }
-        | ExprKind::IfSome {
+        ExprKind::IfSome {
             scrutinee,
             then_block,
             else_block,
@@ -5066,6 +5146,7 @@ fn expr_mentions(e: &Expr, found: &mut Mentions) {
                 block_mentions(else_block, found);
             }
         }
+        ExprKind::Is { scrutinee, .. } => mentions(scrutinee, found),
         ExprKind::Match {
             scrutinee, arms, ..
         } => {

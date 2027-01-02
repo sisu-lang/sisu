@@ -229,8 +229,8 @@ impl Lowering<'_> {
             BorrowedPlace::Diverged => return None,
             BorrowedPlace::NotBorrowable => {
                 let optional = self.temp_of(scrutinee)?;
-                return self.branches(
-                    super::BranchTerm::Present(optional),
+                return self.branch_present(
+                    optional,
                     Some((bind, optional, false)),
                     then_block,
                     else_block,
@@ -248,8 +248,8 @@ impl Lowering<'_> {
             value: Rvalue::Borrow(place),
         });
         self.scope.push((optional, true));
-        let value = self.branches(
-            super::BranchTerm::Present(optional),
+        let value = self.branch_present(
+            optional,
             Some((bind, optional, true)),
             then_block,
             else_block,
@@ -404,7 +404,7 @@ impl Lowering<'_> {
         self.open_guards(bindings);
         let mut or_tried = FxHashMap::default();
         let fail = self.target(Kind::Fail);
-        self.test(pattern, &place, scrutinee.ty, fail, &mut or_tried);
+        self.test(pattern, &place, scrutinee.ty, fail, Some(&mut or_tried));
         let pass = self.here();
         self.close_guards(guards);
         let fail = self.targets[fail.0]
@@ -510,7 +510,13 @@ impl Lowering<'_> {
             self.open_guards(&arm.bindings);
             let mut or_tried = FxHashMap::default();
             let fail = self.target(Kind::Fail);
-            let retry = self.test(&arm.pattern, &place, scrutinee.ty, fail, &mut or_tried);
+            let retry = self.test(
+                &arm.pattern,
+                &place,
+                scrutinee.ty,
+                fail,
+                Some(&mut or_tried),
+            );
             let passed = match &arm.guard {
                 None => true,
                 Some(guard) => self.guard_holds(guard, retry, arm.cover_guard_false),
@@ -1069,13 +1075,17 @@ impl Lowering<'_> {
     /// pattern with no `|`, the retry target of its last sub-test for a variant, and for an `|`
     /// a switch that resumes the alternative that matched. Each statement that reads `place`
     /// keeps its own copy of it, and the tests after it still need it.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one arm per PatternKind variant keeps pattern test lowering flat"
+    )]
     fn test(
         &mut self,
         pattern: &Pattern,
         place: &Place,
         ty: Type,
         fail: Target,
-        or_tried: &mut FxHashMap<usize, LocalId>,
+        mut or_tried: Option<&mut FxHashMap<usize, LocalId>>,
     ) -> Target {
         match &pattern.kind {
             PatternKind::Wild => fail,
@@ -1109,7 +1119,7 @@ impl Lowering<'_> {
                         variant: *variant,
                         field,
                     });
-                    retry = self.test(sub, &at, payload.ty, retry, or_tried);
+                    retry = self.test(sub, &at, payload.ty, retry, or_tried.as_deref_mut());
                 }
                 retry
             }
@@ -1167,9 +1177,14 @@ impl Lowering<'_> {
                 fail
             }
             PatternKind::Or(alternatives) => {
-                let (retry, tried) = self.alternatives(alternatives, place, ty, fail, or_tried);
-                or_tried.insert(std::ptr::from_ref(pattern) as usize, tried);
-                retry
+                if let Some(or_tried) = or_tried {
+                    let (retry, tried) = self.alternatives(alternatives, place, ty, fail, or_tried);
+                    or_tried.insert(std::ptr::from_ref(pattern) as usize, tried);
+                    retry
+                } else {
+                    self.alternatives_no_retry(alternatives, place, ty, fail);
+                    fail
+                }
             }
             PatternKind::Some(_) | PatternKind::None => {
                 self.test_optional(pattern, place, ty, fail, or_tried)
@@ -1185,7 +1200,7 @@ impl Lowering<'_> {
         place: &Place,
         ty: Type,
         fail: Target,
-        or_tried: &mut FxHashMap<usize, LocalId>,
+        or_tried: Option<&mut FxHashMap<usize, LocalId>>,
     ) -> Target {
         let payload = crate::types::expect_optional(ty);
         let (next, other) = (self.new_block(), self.realize(fail));
@@ -1253,7 +1268,7 @@ impl Lowering<'_> {
                 dispatch,
             });
             self.current = Some(start);
-            retries.push(self.test(alternative, place, ty, next, or_tried));
+            retries.push(self.test(alternative, place, ty, next, Some(or_tried)));
             self.goto(join);
             starts.push((index_const(i), start));
         }
@@ -1271,6 +1286,464 @@ impl Lowering<'_> {
         });
         (target, tried)
     }
+
+    /// Lowers `a0 | ... | am` as a straight-line DAG with no `tried` local or loop header,
+    /// for binding-free and guard-free `is` pattern tests.
+    fn alternatives_no_retry(
+        &mut self,
+        alternatives: &[Pattern],
+        place: &Place,
+        ty: Type,
+        fail: Target,
+    ) {
+        let join = self.new_block();
+        for (i, alternative) in alternatives.iter().enumerate() {
+            let is_last = i + 1 == alternatives.len();
+            let alt_fail = if is_last {
+                fail
+            } else {
+                self.target(Kind::Fail)
+            };
+            self.test(alternative, place, ty, alt_fail, None);
+            if self.current.is_some() {
+                self.goto(join);
+            }
+            if !is_last {
+                let Some(next_bb) = self.targets[alt_fail.0].block else {
+                    break;
+                };
+                self.current = Some(next_bb);
+            }
+        }
+        self.current = Some(join);
+    }
+
+    /// Dedicated read-only place resolver used only by `lower_is`, accepting counted and uncounted
+    /// `NoCopy` locals, struct fields, and index places without touching `borrowed_place`.
+    fn test_place(&mut self, e: &Expr) -> BorrowedPlace {
+        let move_only = self.is_move_only(e.ty);
+        if let ExprKind::Local(local) = &e.kind {
+            if self.borrowed.get(local.0) == Some(&true) {
+                self.consulted[local.0] = true;
+                return BorrowedPlace::Place(whole(*local));
+            }
+            if self.env_locals.get(local.0) == Some(&true)
+                || move_only
+                || (self.guarded[local.0] && !self.guard.contains(local))
+            {
+                return BorrowedPlace::Place(whole(*local));
+            }
+            return BorrowedPlace::NotBorrowable;
+        }
+        if !move_only {
+            return BorrowedPlace::NotBorrowable;
+        }
+        if let ExprKind::StructField { base, index } = &e.kind {
+            let mut place = match self.test_place(base) {
+                BorrowedPlace::Place(place) => place,
+                other => return other,
+            };
+            self.push_field(&mut place, base.ty, *index);
+            return BorrowedPlace::Place(place);
+        }
+        if let ExprKind::Index { base, index } = &e.kind {
+            let mut place = match self.test_place(base) {
+                BorrowedPlace::Place(place) => place,
+                other => return other,
+            };
+            let Some(op) = self.operand(index) else {
+                return BorrowedPlace::Diverged;
+            };
+            let at = match op {
+                Operand::Read(p)
+                    if p.projections.is_empty()
+                        && p.local.0 < self.declared.len()
+                        && self.declared[p.local.0].mutable =>
+                {
+                    let t = self.temp(index.ty);
+                    self.push(Statement::Assign {
+                        dest: Some(t),
+                        value: Rvalue::Use(Operand::Read(p)),
+                    });
+                    Operand::Read(whole(t))
+                }
+                other => other,
+            };
+            place.projections.push(Projection::Index {
+                index: at,
+                span: index.span,
+            });
+            return BorrowedPlace::Place(place);
+        }
+        BorrowedPlace::NotBorrowable
+    }
+
+    fn prepare_is(&mut self, scrutinee: &Expr) -> Option<(Place, Option<LocalId>)> {
+        let (place, owned) = match self.test_place(scrutinee) {
+            BorrowedPlace::Diverged => return None,
+            BorrowedPlace::Place(place) => (place, None),
+            BorrowedPlace::NotBorrowable => {
+                let temp = self.temp_of(scrutinee)?;
+                let counted = self.locals[temp.0].counted;
+                (whole(temp), counted.then_some(temp))
+            }
+        };
+        if let Some(temp) = owned
+            && self.tracks_scope(temp)
+        {
+            self.scope.push((temp, false));
+        }
+        Some((place, owned))
+    }
+
+    fn finish_is_scope(&mut self, owned: Option<LocalId>) {
+        if let Some(temp) = owned
+            && self.tracks_scope(temp)
+        {
+            let popped = self.scope.pop();
+            debug_assert_eq!(
+                popped,
+                Some((temp, false)),
+                "the `is` scrutinee temp should top the scope stack"
+            );
+        }
+    }
+
+    /// Lowers `scrutinee is pattern` into `dest`, testing places in place and releasing any owned
+    /// temporary on both the pass and fail paths before joining.
+    pub(super) fn lower_is(&mut self, scrutinee: &Expr, pattern: &Pattern, dest: Dest) -> Lowered {
+        let (place, owned) = self.prepare_is(scrutinee)?;
+        let dest = self.target_dest(Type::BOOL, dest);
+        let result = match dest {
+            Dest::Discard => None,
+            Dest::Local(local) => Some(local),
+            Dest::Temp => unreachable!("target_dest should resolve Dest::Temp"),
+        };
+        let fail = self.target(Kind::Fail);
+        let _retry = self.test(pattern, &place, scrutinee.ty, fail, None);
+        let join = self.new_block();
+        if self.current.is_some() {
+            if let Some(out) = result {
+                self.push(Statement::Assign {
+                    dest: Some(out),
+                    value: Rvalue::Use(Operand::Const(Const::Bool(true))),
+                });
+            }
+            self.release(owned);
+            self.goto(join);
+        }
+        if let Some(fail_block) = self.targets[fail.0].block {
+            self.current = Some(fail_block);
+            if let Some(out) = result {
+                self.push(Statement::Assign {
+                    dest: Some(out),
+                    value: Rvalue::Use(Operand::Const(Const::Bool(false))),
+                });
+            }
+            self.release(owned);
+            self.goto(join);
+        }
+        self.finish_is_scope(owned);
+        self.current = Some(join);
+        Some(result)
+    }
+
+    /// Lowers one `CondClause` of an `If` chain. Returns `false` if evaluation or matching
+    /// cannot continue to the next clause (diverged or always-failing).
+    #[expect(
+        clippy::too_many_lines,
+        reason = "handles Cond, LetSome, and LetPattern clauses with own-failure cleanup and box reuse"
+    )]
+    pub(super) fn lower_if_clause(
+        &mut self,
+        clause: &crate::tir::CondClause,
+        frames: &mut Vec<ClauseCleanup>,
+        guarded_to_clear: &mut Vec<LocalId>,
+        seeds: &mut Vec<(LocalId, Vec<(Inline, usize)>)>,
+        else_entry: &mut Option<BlockId>,
+    ) -> bool {
+        let clause_cover = clause.cover();
+        match clause {
+            crate::tir::CondClause::Cond { expr, .. } => {
+                // Branch straight from the pattern test so condition `is` creates no bool temp.
+                if let ExprKind::Is { scrutinee, pattern } = &expr.kind {
+                    let Some((place, owned)) = self.prepare_is(scrutinee) else {
+                        return false;
+                    };
+                    let fail = self.target(Kind::Fail);
+                    let _ = self.test(pattern, &place, scrutinee.ty, fail, None);
+                    let pass_bb = self.current;
+                    if let Some(fail_bb) = self.targets[fail.0].block {
+                        self.current = Some(fail_bb);
+                        self.release(owned);
+                        let else_id = if self.verify {
+                            clause_cover.and_then(|c| c.else_id)
+                        } else {
+                            None
+                        };
+                        self.cover(else_id);
+                        let target = self.resolve_fail(frames, else_entry);
+                        self.goto(target);
+                    }
+                    self.finish_is_scope(owned);
+                    let Some(pass_bb) = pass_bb else {
+                        return false;
+                    };
+                    self.current = Some(pass_bb);
+                    self.release(owned);
+                    self.cover(clause_cover.and_then(|c| c.then_id));
+                    return true;
+                }
+                let Some(cond) = self.operand(expr) else {
+                    return false;
+                };
+                let then_bb = self.new_block();
+                let else_id = if self.verify {
+                    clause_cover.and_then(|c| c.else_id)
+                } else {
+                    None
+                };
+                let fail_bb = if else_id.is_some() {
+                    self.new_block()
+                } else {
+                    self.resolve_fail(frames, else_entry)
+                };
+                self.terminate(Terminator::Branch {
+                    cond,
+                    then: then_bb,
+                    else_: fail_bb,
+                });
+                if let Some(id) = else_id {
+                    self.current = Some(fail_bb);
+                    self.push(Statement::Cover(id));
+                    let target = self.resolve_fail(frames, else_entry);
+                    self.goto(target);
+                }
+                self.current = Some(then_bb);
+                self.cover(clause_cover.and_then(|c| c.then_id));
+                true
+            }
+            crate::tir::CondClause::LetSome {
+                bind, scrutinee, ..
+            } => {
+                let clause_scope_mark = self.scope.len();
+                let (optional, borrowed) = match self.borrowed_place(scrutinee) {
+                    BorrowedPlace::Diverged => return false,
+                    BorrowedPlace::NotBorrowable => {
+                        let Some(optional) = self.temp_of(scrutinee) else {
+                            return false;
+                        };
+                        (optional, false)
+                    }
+                    BorrowedPlace::Place(place) => {
+                        let optional = self.temp(scrutinee.ty);
+                        self.owners.insert(optional, place.local);
+                        self.push(Statement::Assign {
+                            dest: Some(optional),
+                            value: Rvalue::Borrow(place),
+                        });
+                        self.scope.push((optional, true));
+                        (optional, true)
+                    }
+                };
+                let then_bb = self.new_block();
+                let else_id = if self.verify {
+                    clause_cover.and_then(|c| c.else_id)
+                } else {
+                    None
+                };
+                let own_release = borrowed;
+                let fail_bb = if else_id.is_some() || own_release {
+                    self.new_block()
+                } else {
+                    self.resolve_fail(frames, else_entry)
+                };
+                self.terminate(Terminator::IfPresent {
+                    optional,
+                    some: then_bb,
+                    none: fail_bb,
+                });
+                if else_id.is_some() || own_release {
+                    self.current = Some(fail_bb);
+                    if borrowed {
+                        self.push(Statement::End(optional));
+                    }
+                    if let Some(id) = else_id {
+                        self.push(Statement::Cover(id));
+                    }
+                    let target = self.resolve_fail(frames, else_entry);
+                    self.goto(target);
+                }
+                self.current = Some(then_bb);
+                self.cover(clause_cover.and_then(|c| c.then_id));
+                self.bind_payload(*bind, optional, borrowed);
+                if borrowed {
+                    guarded_to_clear.push(*bind);
+                }
+                let entries = self.scope[clause_scope_mark..].to_vec();
+                if !entries.is_empty() {
+                    frames.push(ClauseCleanup {
+                        entries,
+                        block: None,
+                    });
+                }
+                true
+            }
+            crate::tir::CondClause::LetPattern {
+                pattern,
+                bindings,
+                scrutinee,
+                ..
+            } => {
+                let clause_scope_mark = self.scope.len();
+                let borrowed = match self.borrowed_place(scrutinee) {
+                    BorrowedPlace::Diverged => return false,
+                    BorrowedPlace::NotBorrowable => None,
+                    BorrowedPlace::Place(place) => Some(place),
+                };
+                let borrows = borrowed.is_some();
+                let seed = (borrowed.as_ref())
+                    .filter(|place| {
+                        place.projections.is_empty()
+                            && matches!(scrutinee.ty.kind(), TypeKind::Enum(..))
+                            && self.borrowed.get(place.local.0) == Some(&true)
+                            && !self.is_move_only(scrutinee.ty)
+                    })
+                    .map(|place| place.local)
+                    .filter(|&local| {
+                        self.frames.is_empty() && self.mentions.last_in(local, scrutinee)
+                    });
+                let temp = self.temp(scrutinee.ty);
+                let (place, counted) = if let Some(place) = borrowed {
+                    (place, false)
+                } else {
+                    self.locals[temp.0].scope = self.here();
+                    if self.into(scrutinee, Dest::Local(temp)).is_none() {
+                        return false;
+                    }
+                    (whole(temp), self.locals[temp.0].counted)
+                };
+                if counted && self.tracks_scope(temp) {
+                    self.scope.push((temp, false));
+                }
+                for &binding in bindings {
+                    self.owners.insert(binding, place.local);
+                }
+                let start = self.here();
+                for &binding in bindings {
+                    self.locals[binding.0].scope = start;
+                }
+                let guards = self.guard.len();
+                self.open_guards(bindings);
+                let mut or_tried = FxHashMap::default();
+                let fail = self.target(Kind::Fail);
+                let _ = self.test(pattern, &place, scrutinee.ty, fail, Some(&mut or_tried));
+                let pass_bb = self.current;
+
+                // Own-failure edge: end uncommitted borrows, release own scrutinee temp, cover,
+                // then jump through the reverse-drop cleanup chain for prior clauses.
+                if let Some(fail_bb) = self.targets[fail.0].block {
+                    self.blocks[fail_bb.0]
+                        .stmts
+                        .extend(bindings.iter().map(|&binding| Statement::End(binding)));
+                    self.current = Some(fail_bb);
+                    if counted {
+                        if self.tracks_scope(temp) {
+                            self.push(Statement::ScopeRelease(temp));
+                        } else {
+                            self.push(Statement::Release(temp));
+                        }
+                    }
+                    self.cover(clause_cover.and_then(|c| c.else_id));
+                    let target = self.resolve_fail(frames, else_entry);
+                    self.goto(target);
+                }
+
+                self.current = pass_bb;
+                let parts = if counted
+                    && (matches!(scrutinee.ty.kind(), TypeKind::Enum(..))
+                        || (matches!(scrutinee.ty.kind(), TypeKind::Optional(..))
+                            && self.is_move_only(scrutinee.ty)))
+                {
+                    self.parts(pattern, &place, scrutinee.ty, bindings)
+                } else {
+                    None
+                };
+                if parts.is_none()
+                    && counted
+                    && self.is_move_only(scrutinee.ty)
+                    && self.needs_move_or(pattern, scrutinee.ty, bindings)
+                {
+                    self.close_guards(guards);
+                    self.commit_move_or(temp, pattern, &place, scrutinee.ty, bindings, &or_tried);
+                } else {
+                    self.commit(temp, counted, borrows, guards, bindings, parts);
+                }
+                if borrows {
+                    guarded_to_clear.extend(bindings.iter().copied());
+                }
+                self.cover(clause_cover.and_then(|c| c.then_id));
+                if let Some(param) = seed {
+                    let noted = self.noted(pattern, &place, scrutinee.ty, bindings);
+                    seeds.push((param, noted));
+                }
+                let entries = self.scope[clause_scope_mark..].to_vec();
+                if !entries.is_empty() {
+                    frames.push(ClauseCleanup {
+                        entries,
+                        block: None,
+                    });
+                }
+                true
+            }
+        }
+    }
+
+    /// Lazily realizes the `O(n)` reverse-drop cleanup chain for committed clause bindings
+    /// leading to `else_entry`.
+    // shortcut: copyable counted bindings rely on `mir::drops` last-use releases on failure edges
+    // rather than explicit cleanup blocks (ADR 0067), matching nested `if let` today; upgrade when
+    // custom drop blocks require deterministic reverse drop order.
+    fn resolve_fail(
+        &mut self,
+        frames: &mut [ClauseCleanup],
+        else_entry: &mut Option<BlockId>,
+    ) -> BlockId {
+        let saved = self.current;
+        let mut target = None;
+        let mut start = 0;
+        for i in (0..frames.len()).rev() {
+            if let Some(bb) = frames[i].block {
+                target = Some(bb);
+                start = i + 1;
+                break;
+            }
+        }
+        let mut next =
+            target.unwrap_or_else(|| *else_entry.get_or_insert_with(|| self.new_block()));
+        for frame in &mut frames[start..] {
+            let bb = self.new_block();
+            self.current = Some(bb);
+            for &(local, borrowed) in frame.entries.iter().rev() {
+                self.push(if borrowed {
+                    Statement::End(local)
+                } else {
+                    Statement::ScopeRelease(local)
+                });
+            }
+            self.goto(next);
+            frame.block = Some(bb);
+            next = bb;
+        }
+        self.current = saved;
+        next
+    }
+}
+
+/// Committed scope entries for one `let`-chain clause and its lazy cleanup block.
+pub(super) struct ClauseCleanup {
+    entries: Vec<(LocalId, bool)>,
+    block: Option<BlockId>,
 }
 
 /// The value of `tried` that names the alternative `index`.

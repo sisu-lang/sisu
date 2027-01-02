@@ -417,7 +417,8 @@ A type whose every value is one of a fixed list of variants, declared with
 _Avoid_: tagged union, sum type, discriminated union
 
 **Variant**:
-One case of an enum, such as `Expr.Num`. It may carry a payload.
+One case of an enum, such as `Expr.Num`, or `.Num` where the expected type
+supplies the enum. It may carry a payload.
 _Avoid_: case, constructor, member
 
 **Payload**:
@@ -426,8 +427,9 @@ The fields a variant carries, all labeled or none: `Num(i64)`,
 _Avoid_: associated value, data
 
 **Scrutinee**:
-The value a `match`, `if let` or `while let` tests against a pattern: the `e`
-in `match e { ... }`. A `match` evaluates it once, before it tries any arm.
+The value a `match`, `is`, `if let` or `while let` tests against a pattern:
+the `e` in `match e { ... }`. A `match` evaluates it once, before it tries any
+arm.
 _Avoid_: subject, matched value
 
 **Arm**:
@@ -438,9 +440,14 @@ matches and whose guard holds runs.
 _Avoid_: case, branch (the two sides of an `if`)
 
 **Pattern**:
-The shape a `match` arm, `if let` or `while let` tests a value against. A
-pattern can bind names to the parts it matches.
+The shape a `match` arm, `is`, `if let`, `while let` or `let ... else` tests
+a value against. A pattern can bind names to the parts it matches, except in
+`is`.
 _Avoid_: matcher, case
+
+**`let`-chain**:
+An `if` or `while` condition of `&&`-separated boolean expressions and
+`let pattern = value` clauses, evaluated left to right with short-circuiting.
 
 **Alternative**:
 One of the patterns joined by `|`, at the top of a pattern or inside one:

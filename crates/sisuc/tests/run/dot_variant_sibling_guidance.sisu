@@ -1,0 +1,95 @@
+// GIVEN joins, equality, coalesce, and generic calls mixing concrete values and contextual `.Variant`
+// WHEN evaluated in either operand or element order
+// THEN sibling guidance resolves each contextual member from all checked concrete siblings
+enum Kind {
+    Plus
+    Minus
+}
+
+enum Boxed<T> {
+    One(T)
+    Empty
+}
+
+fn pair<T>(a: T, b: T) -> [T] {
+    [a, b]
+}
+
+fn diverged_return(c: bool) {
+    let xs = [Kind.Plus, if c { .Minus } else { return }]
+    print(xs) // [Plus, Minus]
+}
+
+fn diverged_todo(c: bool) {
+    let xs = [Kind.Plus, if c { .Minus } else { todo }]
+    print(xs) // [Plus, Minus]
+}
+
+fn main() {
+    let k = Kind.Plus
+    print(k == .Plus) // true
+    print(.Plus == k) // true
+    print(.Minus != k) // true
+
+    let o: Kind? = None
+    print(o ?? .Minus) // Minus
+    print((o ?? .None).to_string()) // None
+    print((o ?? { .None }).to_string()) // None
+
+    let oo: Kind?? = None
+    let v: Kind? = oo ?? .None
+    print(v.to_string()) // None
+
+    let opt: Kind? = None ?? .Plus
+    print(opt.to_string()) // Plus
+
+    let xs1 = [Kind.Plus, .Minus]
+    print(xs1) // [Plus, Minus]
+    let xs2 = [.Minus, Kind.Plus]
+    print(xs2) // [Minus, Plus]
+    let xs3 = [Kind.Plus, Some(Kind.Minus), .None]
+    print(xs3.len()) // 3
+    let xs4 = [Some(Kind.Minus), Kind.Plus, .None]
+    print(xs4.len()) // 3
+    let xs5 = [Some(1), .None]
+    print(xs5.len()) // 2
+    let xs6 = [Kind.Plus, Some(Kind.Minus), .Plus]
+    print(xs6.len()) // 3
+    let xs7 = [Some(Kind.Minus), Kind.Plus, .Plus]
+    print(xs7.len()) // 3
+
+    let j1 = if true { Kind.Plus } else { .Minus }
+    print(j1) // Plus
+    let j2 = if false { .Minus } else { Kind.Plus }
+    print(j2) // Plus
+
+    let m = match 0 {
+        0 => .Plus
+        1 => Some(Kind.Minus)
+        _ => Kind.Plus
+    }
+    print(m.to_string()) // Plus
+
+    let xs8 = [Kind.Plus, .Minus, .None]
+    print(xs8.len()) // 3
+    let xs9 = [Kind.Plus, if true { .Minus } else { .None }]
+    print(xs9.len()) // 2
+    let xs10 = [if true { Kind.Plus } else { Kind.Minus }, .Minus]
+    print(xs10) // [Plus, Minus]
+
+    diverged_return(true)
+    diverged_todo(true)
+
+    print(pair(Kind.Plus, .Minus)) // [Plus, Minus]
+    print(pair(.Minus, Kind.Plus)) // [Minus, Plus]
+    print(pair(Boxed.Empty, if true { .One(1) } else { .Empty })) // [Empty, One(1)]
+
+    let n1 = [None, Some(Kind.Plus), .Some(.Minus)]
+    print(n1.len()) // 3
+    let n2 = [None, Kind.Plus, if true { .Minus } else { .None }]
+    print(n2.len()) // 3
+    let n3 = [Kind.Plus, if true { .Minus } else { .None }, None]
+    print(n3.len()) // 3
+    let n4 = [None, Kind.Plus, .Some(.Minus)]
+    print(n4.len()) // 3
+}

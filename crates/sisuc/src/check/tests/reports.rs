@@ -12,12 +12,14 @@ fn error_at(start: usize) -> Diagnostic {
     .into()
 }
 
+/// A warning at `at`.
+pub(super) fn warning(at: Span) -> Diagnostic {
+    DiagnosticKind::TodoLeft { at }.into()
+}
+
 /// A warning at `start`.
 fn warning_at(start: usize) -> Diagnostic {
-    DiagnosticKind::TodoLeft {
-        at: Span::new(start, start + 1),
-    }
-    .into()
+    warning(Span::new(start, start + 1))
 }
 
 /// The code and the start of each report of `list`.

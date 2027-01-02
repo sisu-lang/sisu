@@ -1,0 +1,9 @@
+// GIVEN open integer and `None` scrutinee variables
+// WHEN `is` matches them against a byte literal and `Some(1)`
+// THEN `is` settles the scrutinee types and produces the expected results
+fn main() {
+    let x = 97
+    print(x is b'a') // true
+    let o = None
+    print(o is Some(1)) // false
+}

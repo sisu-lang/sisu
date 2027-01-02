@@ -1,0 +1,7 @@
+// GIVEN an unparenthesized `!` applied to a non-`bool` optional before `is`
+// WHEN the compiler checks the program
+// THEN it reports E0032 with a safe fix wrapping the `is` expression in parentheses
+fn main() {
+    let o: i64? = None
+    let _ = !o is None
+}

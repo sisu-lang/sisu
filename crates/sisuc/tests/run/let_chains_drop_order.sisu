@@ -1,0 +1,34 @@
+// GIVEN counted heap strings bound across multi-clause `if` and `while` `let`-chains
+// WHEN earlier and later clauses fail under ASan, `--rc-checks`, and Valgrind
+// THEN committed bindings release in reverse order before `else` with zero leaks
+
+fn make_counted(tag: string, seed: string, present: bool) -> string? {
+    if present { Some(tag + "-" + seed) } else { None }
+}
+
+fn check_three(seed: string, p1: bool, p2: bool, flag: bool) -> string {
+    if let a = make_counted("a", seed, p1) &&
+        let b = make_counted("b", seed, p2) &&
+        flag {
+        a + ":" + b
+    } else {
+        "else"
+    }
+}
+
+fn main() {
+    let seed = read_line() ?? "ok"
+    print(check_three(seed, false, true, true)) // else
+    print(check_three(seed, true, false, true)) // else
+    print(check_three(seed, true, true, false)) // else
+    print(check_three(seed, true, true, true)) // a-ok:b-ok
+
+    let mut i = 0
+    while let a = make_counted("w", seed, i < 3) &&
+        let b = make_counted("z", seed, i < 2) &&
+        i < 1 {
+        print(a + ":" + b) // w-ok:z-ok
+        i += 1
+    }
+    print(i) // 1
+}

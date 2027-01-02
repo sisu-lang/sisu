@@ -2581,7 +2581,10 @@ fn main() {
     let span = Span::new(0, 1);
     let valueless_if = tir::Expr::new(
         tir::ExprKind::If {
-            cond: Box::new(tir::Expr::new(tir::ExprKind::Bool(true), Type::BOOL, span)),
+            clauses: vec![tir::CondClause::Cond {
+                expr: tir::Expr::new(tir::ExprKind::Bool(true), Type::BOOL, span),
+                cover: None,
+            }],
             then_block: tir::Block {
                 stmts: Vec::new(),
                 value: Some(Box::new(tir::Expr::new(
@@ -2600,7 +2603,10 @@ fn main() {
     let opt_unit = Type::optional(Type::UNIT);
     let joined = tir::Expr::new(
         tir::ExprKind::If {
-            cond: Box::new(tir::Expr::new(tir::ExprKind::Bool(true), Type::BOOL, span)),
+            clauses: vec![tir::CondClause::Cond {
+                expr: tir::Expr::new(tir::ExprKind::Bool(true), Type::BOOL, span),
+                cover: None,
+            }],
             then_block: tir::Block {
                 stmts: Vec::new(),
                 value: Some(Box::new(tir::Expr::new(
@@ -2726,7 +2732,10 @@ fn valueless_and_unlifted_should_check_array_literal_and_fill_elements() {
     let make_no_else = |then_expr: tir::Expr, then_ty: Type| {
         tir::Expr::new(
             tir::ExprKind::If {
-                cond: Box::new(tir::Expr::new(tir::ExprKind::Bool(true), Type::BOOL, span)),
+                clauses: vec![tir::CondClause::Cond {
+                    expr: tir::Expr::new(tir::ExprKind::Bool(true), Type::BOOL, span),
+                    cover: None,
+                }],
                 then_block: tir::Block {
                     stmts: Vec::new(),
                     value: Some(Box::new(then_expr)),

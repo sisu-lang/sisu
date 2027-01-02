@@ -106,7 +106,7 @@ These words are keywords. A keyword cannot be a name.
 | Declarations | `fn`, `struct`, `enum`, `interface`, `extend`, `const`, `type`, `let`, `mut` |
 | Control flow | `if`, `else`, `while`, `for`, `in`, `loop`, `match`, `break`, `continue`, `return`, `fail` |
 | Values | `true`, `false`, `None`, `self` |
-| Other | `move`, `todo`, `_`, `Self` (a type) |
+| Other | `is`, `move`, `todo`, `_`, `Self` (a type) |
 
 `var` is a keyword that Sisu does not use. Write `let mut` ([E0013](../diagnostics/E0013.md)).
 

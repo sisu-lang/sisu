@@ -1,0 +1,8 @@
+error[E0131]: `if let` always matches here
+  --> E0131-let-chain.sisu:11:12
+   |
+11 |     if let One(a) = w1 && let One(b) = w2 {
+   |            ^^^^^^^^^^^^^^^^^^^^^^^^^
+
+sisu: 1 error
+sisu: for more on a code, run `sisu explain <code>`: E0131
