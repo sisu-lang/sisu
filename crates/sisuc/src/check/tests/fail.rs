@@ -70,6 +70,16 @@ enum W<T>: Error {{
     Inner(T)
     Empty
 }}
+enum MyErr: Error {{
+    Bad
+    Msg(string)
+    fn to_string(self) -> string {{ \"e\" }}
+}}
+enum DotW<T>: Error {{
+    Empty
+    V(T)
+    fn to_string(self) -> string {{ \"w\" }}
+}}
 struct S<T>: Error {{
     x: T
     fn to_string(self) -> string {{ \"s\" }}
@@ -189,6 +199,30 @@ fn id_err<T>(x: T) -> T {{ x }}
             "fn f(c: bool) -> i64 | W<i64?> {\n    fail if c { W.Inner(1) } else { fail W.Empty }\n}\n",
         ),
         (
+            "row 20m: contextual .Variant unit",
+            "fn f() -> i64 | MyErr {\n    fail .Bad\n}\n",
+        ),
+        (
+            "row 20n: contextual .Variant with payload",
+            "fn f() -> i64 | MyErr {\n    fail .Msg(\"oops\")\n}\n",
+        ),
+        (
+            "row 20o: contextual .Variant wraps generic payload in optional",
+            "fn f() -> i64 | DotW<i64?> {\n    fail .V(1)\n}\n",
+        ),
+        (
+            "row 20p: contextual .Variant generic unit",
+            "fn f() -> i64 | DotW<i64?> {\n    fail .Empty\n}\n",
+        ),
+        (
+            "row 20q: if returning contextual .Variant",
+            "fn f(c: bool) -> i64 | MyErr {\n    fail if c { .Bad } else { .Msg(\"x\") }\n}\n",
+        ),
+        (
+            "row 20r: match returning contextual .Variant",
+            "fn f(c: bool) -> i64 | MyErr {\n    fail match c {\n        true => .Bad\n        false => .Msg(\"x\")\n    }\n}\n",
+        ),
+        (
             "row 23: rule 1 with type parameter",
             "fn f<F: Error>(err: F) -> i64 | F {\n    fail err\n}\n",
         ),
@@ -289,6 +323,14 @@ fn id_err<T>(x: T) -> T {{ x }}
             "fail",
             None,
             true,
+        ),
+        (
+            "row 27: unknown contextual .Variant",
+            "fn f() -> i64 | MyErr {\n    fail .Missing\n}\nfn main() {}\n",
+            Code::UnknownVariant,
+            "Missing",
+            None,
+            false,
         ),
     ];
     for &(name, body, code, under, secondary, want_help) in err_rows {
